@@ -1,0 +1,91 @@
+"""
+paths.py — Central path/constants module for Zeno IDE.
+
+Every other module imports repo/board layout from here instead of
+hardcoding paths. Change REPO once (settings.json or env var) and
+the whole IDE follows.
+"""
+
+import os
+import json
+from pathlib import Path
+
+APP_NAME = "Zeno OS IDE"
+APP_VERSION = "1.0.0"
+
+# ── IDE's own config/state, separate from the target repo ──────────────────
+IDE_HOME = Path.home() / ".zeno_ide"
+IDE_CONFIG_FILE = IDE_HOME / "ide_settings.json"
+IDE_LOG_DIR = IDE_HOME / "logs"
+IDE_WORKSPACE_STATE = IDE_HOME / "workspace_state.json"
+
+DEFAULT_REPO = os.environ.get("ZENO_REPO", "/home/shanmukh/OSBuild")
+
+
+def ensure_ide_home():
+    IDE_HOME.mkdir(parents=True, exist_ok=True)
+    IDE_LOG_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def load_ide_settings() -> dict:
+    ensure_ide_home()
+    if IDE_CONFIG_FILE.exists():
+        try:
+            with open(IDE_CONFIG_FILE, "r") as f:
+                return json.load(f)
+        except (json.JSONDecodeError, OSError):
+            pass
+    return {}
+
+
+def save_ide_settings(data: dict):
+    ensure_ide_home()
+    with open(IDE_CONFIG_FILE, "w") as f:
+        json.dump(data, f, indent=2)
+
+
+def get_repo_path() -> Path:
+    """Resolve the active Zeno OS repo root (OSBuild/)."""
+    settings = load_ide_settings()
+    repo = settings.get("repo_path", DEFAULT_REPO)
+    return Path(repo)
+
+
+def set_repo_path(path: str):
+    settings = load_ide_settings()
+    settings["repo_path"] = str(path)
+    save_ide_settings(settings)
+
+
+class RepoLayout:
+    """Derived paths for a given repo root, mirroring builder1.sh layout."""
+
+    def __init__(self, repo_root: Path, board: str = "ESP32_GENERIC_S3"):
+        self.repo = Path(repo_root)
+        self.board = board
+        self.port_dir = self.repo / "ports" / "esp32"
+        self.build_dir = self.port_dir / f"build-{board}"
+        self.board_dir = self.port_dir / "boards" / board
+        self.mpconfigboard_h = self.board_dir / "mpconfigboard.h"
+        self.mpconfig_h = self.repo / "py" / "mpconfig.h"
+        self.makeversionhdr = self.repo / "py" / "makeversionhdr.py"
+        self.partition_4mib = self.port_dir / "partitions-4MiBplus.csv"
+        self.partition_8mib_ota = self.port_dir / "partitions-8MiBplus-ota.csv"
+
+        self.fw_bootloader = self.build_dir / "bootloader" / "bootloader.bin"
+        self.fw_partition = self.build_dir / "partition_table" / "partition-table.bin"
+        self.fw_micropython = self.build_dir / "micropython.bin"
+        self.build_sdkconfig = self.build_dir / "sdkconfig"
+
+        self.logs_dir = self.repo / "logs"
+        self.config_dir = self.repo / ".config"
+        self.backups_dir = self.config_dir / "backups"
+
+        # Firmware Management output root, exactly as required
+        self.firmware_root = self.repo.parent / "FerrariForever95" / "CoreData" / "firmware"
+
+    def is_valid(self) -> bool:
+        return self.port_dir.is_dir()
+
+    def firmware_output_dir(self, firmware_name: str) -> Path:
+        return self.firmware_root / firmware_name

@@ -1,0 +1,68 @@
+"""
+firmware_panel.py — Firmware Management UI.
+
+Shows saved firmware snapshots (FerrariForever95/CoreData/firmware/<name>/)
+with their manifests, and provides the post-build "name this firmware"
+dialog used by the main window after a successful build.
+"""
+
+import json
+import tkinter as tk
+from tkinter import ttk, simpledialog, messagebox
+
+from core.firmware_manager import FirmwareManager
+from core.logging_util import get_logger
+
+log = get_logger("firmware_panel")
+
+
+def prompt_firmware_name(parent) -> str:
+    """Shown after every successful build, per the Firmware Management spec."""
+    return simpledialog.askstring(
+        "Save Firmware",
+        "Build succeeded. Enter a name for this firmware snapshot:",
+        parent=parent,
+    )
+
+
+class FirmwarePanel(ttk.Frame):
+    def __init__(self, parent, firmware_manager: FirmwareManager):
+        super().__init__(parent)
+        self.fm = firmware_manager
+
+        self.rowconfigure(1, weight=1)
+        self.columnconfigure(0, weight=1)
+
+        top = ttk.Frame(self)
+        top.grid(row=0, column=0, sticky="ew", padx=8, pady=8)
+        ttk.Label(top, text="Saved Firmware Snapshots", font=("Segoe UI", 11, "bold")).pack(side="left")
+        ttk.Button(top, text="Refresh", command=self.refresh).pack(side="right")
+
+        paned = ttk.Panedwindow(self, orient="horizontal")
+        paned.grid(row=1, column=0, sticky="nsew", padx=8, pady=(0, 8))
+
+        self.listbox = tk.Listbox(paned, bg="#1e1e1e", fg="#d4d4d4", selectbackground="#094771")
+        self.listbox.bind("<<ListboxSelect>>", self._on_select)
+        paned.add(self.listbox, weight=1)
+
+        self.detail_text = tk.Text(paned, bg="#0c0c0c", fg="#d4d4d4", font=("Consolas", 10), wrap="word")
+        paned.add(self.detail_text, weight=2)
+
+        self.refresh()
+
+    def refresh(self):
+        self.listbox.delete(0, "end")
+        for name in self.fm.list_saved_firmwares():
+            self.listbox.insert("end", name)
+
+    def _on_select(self, event=None):
+        sel = self.listbox.curselection()
+        if not sel:
+            return
+        name = self.listbox.get(sel[0])
+        manifest = self.fm.load_manifest(name)
+        self.detail_text.delete("1.0", "end")
+        if manifest:
+            self.detail_text.insert("1.0", json.dumps(manifest, indent=2))
+        else:
+            self.detail_text.insert("1.0", "(no manifest.json found)")

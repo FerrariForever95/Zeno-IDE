@@ -69,6 +69,7 @@ class PythonScripterPanel(ttk.Frame):
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=6)
 
         ttk.Button(bar, text="Run on Device", command=self._run_active_on_device).pack(side="left", padx=2)
+        ttk.Button(bar, text="Interrupt (Ctrl+C)", command=self._send_interrupt).pack(side="left", padx=2)
         ttk.Button(bar, text="Soft Reset", command=self._soft_reset).pack(side="left", padx=2)
 
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=6)
@@ -456,6 +457,15 @@ class PythonScripterPanel(ttk.Frame):
         code = tab.text.get("1.0", "end-1c")
         default_name = Path(tab.file_path).stem if tab.file_path else "MyApp"
         AppDeployDialog(self, app_name=default_name, code=code, device=self.device)
+
+    def _send_interrupt(self):
+        if not self.device.is_connected():
+            return
+        try:
+            self.device.interrupt()
+            self.console.append("[scripter] Sent KeyboardInterrupt (Ctrl+C).", "INFO")
+        except Exception as e:
+            self.console.append(f"[scripter] Interrupt failed: {e}", "ERROR")
 
     def _soft_reset(self):
         if not self.device.is_connected():

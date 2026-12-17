@@ -41,6 +41,20 @@ class MicroPythonDevice:
     def is_connected(self) -> bool:
         return self._ser is not None and getattr(self._ser, "is_open", False)
 
+    def interrupt(self):
+        """Send KeyboardInterrupt (Ctrl+C) to stop any running script on the device."""
+        self._ensure_connected()
+        self._ser.write(b"\r\x03")
+        time.sleep(0.1)
+        self._ser.write(b"\x03")
+        time.sleep(0.15)
+        try:
+            waiting = self._ser.in_waiting
+            if waiting:
+                self._ser.read(waiting)
+        except Exception:
+            pass
+
     def connect(self, port: str, baud: int = 115200):
         try:
             import serial
@@ -52,7 +66,9 @@ class MicroPythonDevice:
             self._ser = serial.Serial(port, baud, timeout=1.0, write_timeout=2.0)
             self.port = port
             self.baud = baud
-            time.sleep(0.1)
+            time.sleep(0.15)
+            # Send KeyboardInterrupt on connect so any running app/loop yields the REPL
+            self.interrupt()
             log.info(f"Connected to MicroPython device on {port} @ {baud}")
         except Exception as e:
             self._ser = None
@@ -85,15 +101,21 @@ class MicroPythonDevice:
 
     def enter_raw_repl(self):
         self._ensure_connected()
-        self._ser.reset_input_buffer()
-        # Interrupt any running loop (e.g. Graphics.py app)
-        self._ser.write(b"\r\x03\x03")
-        time.sleep(0.15)
-        self._ser.reset_input_buffer()
-        self._ser.write(b"\r\x01")  # Ctrl-A: enter raw REPL
-        data = self._read_until(b"raw REPL; CTRL-B to exit\r\n>", timeout=3.0)
-        if b"raw REPL" not in data:
-            raise DeviceError("Device did not enter raw REPL")
+        for attempt in range(3):
+            self._ser.reset_input_buffer()
+            # Interrupt any running loop (e.g. Graphics.py app)
+            self._ser.write(b"\r\x03\x03")
+            time.sleep(0.15 + attempt * 0.1)
+            self._ser.reset_input_buffer()
+            self._ser.write(b"\r\x01")  # Ctrl-A: enter raw REPL
+            try:
+                data = self._read_until(b"raw REPL; CTRL-B to exit\r\n>", timeout=2.5)
+                if b"raw REPL" in data:
+                    return
+            except DeviceError:
+                if attempt == 2:
+                    raise
+        raise DeviceError("Device did not enter raw REPL")
 
     def exit_raw_repl(self):
         if self.is_connected():

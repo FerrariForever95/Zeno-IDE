@@ -77,6 +77,24 @@ TAG_COLORS = {
 }
 
 
+def highlight_text_widget(text_widget: tk.Text, lang_key: str = ".py"):
+    """Apply LANG_RULES syntax highlighting for `lang_key` onto any tk.Text widget."""
+    rules = LANG_RULES.get(lang_key, [])
+    if not rules:
+        return
+    for tag, color in TAG_COLORS.items():
+        text_widget.tag_configure(tag, foreground=color)
+        text_widget.tag_remove(tag, "1.0", "end")
+
+    content = text_widget.get("1.0", "end-1c")
+    for pattern, tag in rules:
+        try:
+            for m in re.finditer(pattern, content, re.MULTILINE):
+                text_widget.tag_add(tag, f"1.0+{m.start()}c", f"1.0+{m.end()}c")
+        except re.error:
+            continue
+
+
 class EditorTab(ttk.Frame):
     """A single open-file tab: line numbers + text widget + highlighting."""
 
@@ -173,21 +191,7 @@ class EditorTab(ttk.Frame):
         return Path(self.file_path).suffix.lower() or ".py"
 
     def _highlight(self):
-        rules = LANG_RULES.get(self._lang_key(), [])
-        if not rules:
-            return
-        for tag in TAG_COLORS:
-            self.text.tag_remove(tag, "1.0", "end")
-
-        content = self.text.get("1.0", "end-1c")
-        for pattern, tag in rules:
-            try:
-                for m in re.finditer(pattern, content, re.MULTILINE):
-                    start = f"1.0+{m.start()}c"
-                    end = f"1.0+{m.end()}c"
-                    self.text.tag_add(tag, start, end)
-            except re.error:
-                continue
+        highlight_text_widget(self.text, self._lang_key())
 
     def save(self, save_as: bool = False) -> bool:
         path = self.file_path

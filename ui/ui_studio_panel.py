@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from core.logging_util import get_logger
+from ui.editor import highlight_text_widget
 from zenblocks.workspace import WorkspaceController
 from zenblocks.palette import PaletteController
 from zenblocks.component_factory import ComponentBlockFactory
@@ -987,6 +988,7 @@ class UIStudioPanel(ttk.Frame):
         code = self.generate_code()
         self.code_preview.delete("1.0", "end")
         self.code_preview.insert("1.0", code)
+        highlight_text_widget(self.code_preview, ".py")
 
     def _send_to_editor(self):
         code = self.generate_code()

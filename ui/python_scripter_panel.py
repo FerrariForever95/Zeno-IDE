@@ -19,6 +19,8 @@ from core.device_manager import MicroPythonDevice, DeviceEntry, DeviceError
 from core.logging_util import get_logger
 from ui.editor import EditorPanel
 from ui.console_panel import ScrollingText, list_serial_ports
+from ui.app_deploy_dialog import AppDeployDialog
+from ui.logo_editor_dialog import LogoEditorDialog
 
 log = get_logger("python_scripter")
 
@@ -80,6 +82,9 @@ class PythonScripterPanel(ttk.Frame):
 
         ttk.Button(bar, text="Upload Files...", command=self._upload_files).pack(side="left", padx=2)
         ttk.Button(bar, text="Download All...", command=self._download_all_from_device).pack(side="left", padx=2)
+        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=6)
+        ttk.Button(bar, text="Logo...", command=self._open_logo_editor).pack(side="left", padx=2)
+        ttk.Button(bar, text="Build App...", command=self._open_app_builder).pack(side="left", padx=2)
 
         self.status_lbl = ttk.Label(bar, text="Disconnected", foreground="#f14c4c")
         self.status_lbl.pack(side="right", padx=6)
@@ -438,6 +443,19 @@ class PythonScripterPanel(ttk.Frame):
             lambda: self.device.exec_raw(line, timeout=10.0),
             on_success=lambda out: self.console.append(out.rstrip()) if out.strip() else None,
         )
+
+    def _open_logo_editor(self):
+        dlg = LogoEditorDialog(self, app_name="App")
+        self.wait_window(dlg)
+
+    def _open_app_builder(self):
+        tab = self.editor._get_active_tab()
+        if not tab:
+            messagebox.showinfo("Build App", "Open or write a Python app script first.")
+            return
+        code = tab.text.get("1.0", "end-1c")
+        default_name = Path(tab.file_path).stem if tab.file_path else "MyApp"
+        AppDeployDialog(self, app_name=default_name, code=code, device=self.device)
 
     def _soft_reset(self):
         if not self.device.is_connected():

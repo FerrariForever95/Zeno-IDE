@@ -18,6 +18,8 @@ from typing import Callable, Optional
 
 from core.logging_util import get_logger
 from ui.editor import highlight_text_widget
+from ui.logo_editor_dialog import LogoEditorDialog
+from ui.app_deploy_dialog import AppDeployDialog
 from zenblocks.workspace import WorkspaceController
 from zenblocks.palette import PaletteController
 from zenblocks.component_factory import ComponentBlockFactory
@@ -141,11 +143,14 @@ class UIStudioPanel(ttk.Frame):
         repo_root: Path,
         on_send_to_editor: Optional[Callable[[str, str], None]] = None,
         on_repo_changed: Optional[Callable[[], None]] = None,
+        device_provider: Optional[Callable[[], object]] = None,
     ):
         super().__init__(parent)
         self.repo_root = Path(repo_root)
         self.on_send_to_editor = on_send_to_editor
         self.on_repo_changed = on_repo_changed
+        self.device_provider = device_provider
+        self.logo_bmp_bytes: Optional[bytes] = None
 
         self.screens: dict[str, StudioScreen] = {
             "Screen1": StudioScreen(name="Screen1", title="Screen 1"),
@@ -238,6 +243,8 @@ class UIStudioPanel(ttk.Frame):
         ttk.Checkbutton(bar, text="Snap 10px", variable=self.snap_grid_var,
                         command=self._redraw_canvas).pack(side="left", padx=3)
 
+        ttk.Button(bar, text="Save App to Device...", command=self._open_app_deploy).pack(side="right", padx=2)
+        ttk.Button(bar, text="Logo...", command=self._open_logo_editor).pack(side="right", padx=2)
         ttk.Button(bar, text="Save .py...", command=self._save_to_repo).pack(side="right", padx=2)
         ttk.Button(bar, text="Open in Python Scripter", command=self._send_to_editor).pack(side="right", padx=2)
         ttk.Button(bar, text="Load .zui", command=self._load_design).pack(side="right", padx=2)
@@ -1212,6 +1219,29 @@ class UIStudioPanel(ttk.Frame):
         self.code_preview.delete("1.0", "end")
         self.code_preview.insert("1.0", code)
         highlight_text_widget(self.code_preview, ".py")
+
+    def _open_logo_editor(self):
+        dlg = LogoEditorDialog(
+            self,
+            app_name=self.app_name_var.get().strip() or "App",
+            initial_bmp=self.logo_bmp_bytes,
+        )
+        self.wait_window(dlg)
+        if getattr(dlg, "result_bmp", None):
+            self.logo_bmp_bytes = dlg.result_bmp
+
+    def _open_app_deploy(self):
+        code = self.generate_code()
+        app_name = self.app_name_var.get().strip() or "MyZenoApp"
+        dev = self.device_provider() if self.device_provider else None
+        AppDeployDialog(
+            self,
+            app_name=app_name,
+            code=code,
+            logo_bmp=self.logo_bmp_bytes,
+            device=dev,
+            on_logo_updated=lambda b: setattr(self, "logo_bmp_bytes", b),
+        )
 
     def _send_to_editor(self):
         code = self.generate_code()

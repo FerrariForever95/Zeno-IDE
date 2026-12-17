@@ -40,10 +40,14 @@ from ui.firmware_panel import FirmwarePanel, prompt_firmware_name
 
 log = get_logger("main")
 
-DARK_BG = "#1e1e1e"
-DARK_PANEL = "#252526"
-DARK_FG = "#d4d4d4"
-ACCENT = "#0e639c"
+DARK_BG = "#16181d"
+DARK_PANEL = "#1e2128"
+DARK_SURFACE = "#262a33"
+DARK_BORDER = "#323744"
+DARK_FG = "#e6e9ef"
+DARK_MUTED = "#9aa2b1"
+ACCENT = "#3b82f6"
+ACCENT_HOVER = "#2563eb"
 
 
 class ZenoIDE(tk.Tk):
@@ -119,23 +123,42 @@ class ZenoIDE(tk.Tk):
             style.theme_use("clam")
         except tk.TclError:
             pass
-        style.configure(".", background=DARK_PANEL, foreground=DARK_FG, fieldbackground=DARK_PANEL)
+        self.option_add("*Font", ("Segoe UI", 9))
+        style.configure(".", background=DARK_PANEL, foreground=DARK_FG,
+                        fieldbackground=DARK_SURFACE, bordercolor=DARK_BORDER,
+                        troughcolor=DARK_BG)
         style.configure("TFrame", background=DARK_PANEL)
         style.configure("TLabel", background=DARK_PANEL, foreground=DARK_FG)
-        style.configure("TButton", background="#3c3c3c", foreground=DARK_FG, padding=(6, 2))
-        style.map("TButton", background=[("active", ACCENT), ("pressed", "#0a507a")])
-        style.configure("TEntry", fieldbackground="#3c3c3c", borderwidth=1)
-        style.configure("TCombobox", fieldbackground="#3c3c3c", background="#3c3c3c")
-        style.map("TCombobox", fieldbackground=[("readonly", "#3c3c3c")])
-        style.configure("TNotebook", background=DARK_BG, borderwidth=0)
-        style.configure("TNotebook.Tab", background="#2d2d2d", foreground=DARK_FG, padding=(12, 6))
-        style.map("TNotebook.Tab", background=[("selected", DARK_PANEL)], foreground=[("selected", DARK_FG)])
-        style.configure("Treeview", background="#1e1e1e", foreground=DARK_FG,
-                         fieldbackground="#1e1e1e", borderwidth=0)
-        style.configure("Treeview.Heading", background="#2d2d2d", foreground=DARK_FG)
-        style.configure("TSeparator", background="#3c3c3c")
-        style.configure("TLabelFrame", background=DARK_PANEL, foreground=DARK_FG)
-        style.configure("TLabelFrame.Label", background=DARK_PANEL, foreground=DARK_FG)
+        style.configure("Muted.TLabel", background=DARK_PANEL, foreground=DARK_MUTED)
+        style.configure("TButton", background=DARK_SURFACE, foreground=DARK_FG,
+                        borderwidth=1, relief="flat", padding=(8, 4))
+        style.map("TButton",
+                  background=[("active", ACCENT), ("pressed", ACCENT_HOVER)],
+                  foreground=[("active", "#ffffff"), ("pressed", "#ffffff")])
+        style.configure("TCheckbutton", background=DARK_PANEL, foreground=DARK_FG)
+        style.map("TCheckbutton", background=[("active", DARK_PANEL)])
+        style.configure("TEntry", fieldbackground=DARK_SURFACE, foreground=DARK_FG,
+                        insertcolor="#ffffff", borderwidth=1, padding=3)
+        style.configure("TCombobox", fieldbackground=DARK_SURFACE, background=DARK_SURFACE,
+                        foreground=DARK_FG, arrowcolor=DARK_FG, padding=3)
+        style.map("TCombobox", fieldbackground=[("readonly", DARK_SURFACE)],
+                  selectbackground=[("readonly", ACCENT)])
+        style.configure("TNotebook", background=DARK_BG, borderwidth=0, tabmargins=(2, 2, 0, 0))
+        style.configure("TNotebook.Tab", background=DARK_SURFACE, foreground=DARK_MUTED,
+                        padding=(12, 6), borderwidth=0)
+        style.map("TNotebook.Tab",
+                  background=[("selected", DARK_PANEL), ("active", "#2d323d")],
+                  foreground=[("selected", DARK_FG), ("active", DARK_FG)])
+        style.configure("Treeview", background=DARK_BG, foreground=DARK_FG,
+                        fieldbackground=DARK_BG, borderwidth=0, rowheight=23)
+        style.map("Treeview", background=[("selected", "#1d4ed8")], foreground=[("selected", "#ffffff")])
+        style.configure("Treeview.Heading", background=DARK_SURFACE, foreground=DARK_FG, relief="flat")
+        style.configure("TSeparator", background=DARK_BORDER)
+        style.configure("TPanedwindow", background=DARK_BORDER)
+        style.configure("TScrollbar", background=DARK_SURFACE, troughcolor=DARK_BG,
+                        borderwidth=0, arrowcolor=DARK_MUTED)
+        style.configure("TLabelFrame", background=DARK_PANEL, foreground=DARK_FG, bordercolor=DARK_BORDER)
+        style.configure("TLabelFrame.Label", background=DARK_PANEL, foreground=DARK_MUTED)
 
     def _prompt_for_repo(self):
         messagebox.showwarning(

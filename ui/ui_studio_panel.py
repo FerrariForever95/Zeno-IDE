@@ -139,12 +139,16 @@ class UIStudioPanel(ttk.Frame):
         self._redo_stack: list[list[dict]] = []
         self._scale: float = 1.8
 
-        # App metadata variables
+        # App metadata & screen/taskbar customization
         self.app_name_var = tk.StringVar(value="MyZenoApp")
         self.app_author_var = tk.StringVar(value="ZenoDev")
         self.app_version_var = tk.StringVar(value="1.0.0")
         self.screen_title_var = tk.StringVar(value="My App")
         self.theme_var = tk.StringVar(value="dark")
+        self.screen_bg_var = tk.StringVar(value="")
+        self.taskbar_bg_var = tk.StringVar(value="")
+        self.title_fg_var = tk.StringVar(value="")
+        self.taskbar_h_var = tk.StringVar(value=str(TASKBAR_H))
         self.orientation_var = tk.StringVar(value="Landscape (480x320)")
         self.exit_btn_var = tk.BooleanVar(value=True)
         self.snap_grid_var = tk.BooleanVar(value=True)
@@ -268,10 +272,16 @@ class UIStudioPanel(ttk.Frame):
         self.canvas.bind("<Shift-Up>", lambda *_: self._nudge(0, -10))
         self.canvas.bind("<Shift-Down>", lambda *_: self._nudge(0, 10))
 
-        # Right: Properties Inspector
-        insp = ttk.LabelFrame(self.design_tab, text="Properties")
-        insp.grid(row=0, column=2, sticky="ns", padx=(2, 4), pady=4)
+        # Right: Clean 2-tab Inspector (Widget | Screen & Taskbar)
+        insp_nb = ttk.Notebook(self.design_tab)
+        insp_nb.grid(row=0, column=2, sticky="ns", padx=(2, 4), pady=4)
+
+        insp = ttk.Frame(insp_nb, padding=4)
+        screen_tab = ttk.Frame(insp_nb, padding=4)
+        insp_nb.add(insp, text="Widget")
+        insp_nb.add(screen_tab, text="Screen & Taskbar")
         insp.columnconfigure(1, weight=1)
+        screen_tab.columnconfigure(1, weight=1)
 
         self._prop_vars = {
             "name": tk.StringVar(),
@@ -328,6 +338,59 @@ class UIStudioPanel(ttk.Frame):
         ttk.Button(insp, text="Apply", command=self._apply_properties).grid(
             row=r_act + 2, column=0, columnspan=2, sticky="ew", padx=6, pady=8
         )
+
+        # Screen & Taskbar customization tab
+        self._build_screen_inspector(screen_tab)
+
+    def _build_screen_inspector(self, parent):
+        def add_color_row(row_idx: int, label: str, var: tk.StringVar, default_hex: str):
+            ttk.Label(parent, text=label).grid(row=row_idx, column=0, sticky="w", padx=6, pady=4)
+            box = ttk.Frame(parent)
+            box.grid(row=row_idx, column=1, sticky="ew", padx=6, pady=4)
+            ent = ttk.Entry(box, textvariable=var, width=8)
+            ent.pack(side="left", fill="x", expand=True)
+            ent.bind("<Return>", lambda *_: self._redraw_canvas())
+            ent.bind("<FocusOut>", lambda *_: self._redraw_canvas())
+            ttk.Button(
+                box, text="Pick", width=4,
+                command=lambda v=var, dh=default_hex: self._pick_screen_color(v, dh),
+            ).pack(side="left", padx=(2, 0))
+            ttk.Button(
+                box, text="Auto", width=4,
+                command=lambda v=var: (v.set(""), self._redraw_canvas()),
+            ).pack(side="left", padx=(2, 0))
+
+        add_color_row(0, "App Bg:", self.screen_bg_var, "#000000")
+        add_color_row(1, "Taskbar Bg:", self.taskbar_bg_var, "#323232")
+        add_color_row(2, "Title Color:", self.title_fg_var, "#ffffff")
+
+        ttk.Label(parent, text="Taskbar H:").grid(row=3, column=0, sticky="w", padx=6, pady=4)
+        th_ent = ttk.Entry(parent, textvariable=self.taskbar_h_var, width=10)
+        th_ent.grid(row=3, column=1, sticky="ew", padx=6, pady=4)
+        th_ent.bind("<Return>", lambda *_: self._redraw_canvas())
+        th_ent.bind("<FocusOut>", lambda *_: self._redraw_canvas())
+
+        ttk.Label(parent, text="Author:").grid(row=4, column=0, sticky="w", padx=6, pady=4)
+        ttk.Entry(parent, textvariable=self.app_author_var, width=16).grid(row=4, column=1, sticky="ew", padx=6, pady=4)
+
+        ttk.Label(parent, text="Version:").grid(row=5, column=0, sticky="w", padx=6, pady=4)
+        ttk.Entry(parent, textvariable=self.app_version_var, width=16).grid(row=5, column=1, sticky="ew", padx=6, pady=4)
+
+        ttk.Button(parent, text="Apply Screen", command=self._redraw_canvas).grid(
+            row=6, column=0, columnspan=2, sticky="ew", padx=6, pady=8
+        )
+
+    def _pick_screen_color(self, var: tk.StringVar, default_hex: str):
+        _, hex_col = colorchooser.askcolor(color=var.get() or default_hex, parent=self)
+        if hex_col:
+            var.set(hex_col)
+            self._redraw_canvas()
+
+    def _taskbar_height(self) -> int:
+        try:
+            return max(20, min(60, int(self.taskbar_h_var.get())))
+        except ValueError:
+            return TASKBAR_H
 
     # ── Tab 2: ZenBlocks Workspace ────────────────────────────────────────
     def _build_blocks_tab(self):
@@ -588,25 +651,29 @@ class UIStudioPanel(ttk.Frame):
         sw, sh = self._screen_dims()
         s = self._scale
         t = PREVIEW_THEMES.get(self.theme_var.get(), PREVIEW_THEMES["dark"])
-        c.configure(bg=t["bg"])
+        bg_col = self.screen_bg_var.get().strip() if _hex_to_rgb_tuple(self.screen_bg_var.get().strip()) else t["bg"]
+        tb_col = self.taskbar_bg_var.get().strip() if _hex_to_rgb_tuple(self.taskbar_bg_var.get().strip()) else t["taskbar"]
+        tt_col = self.title_fg_var.get().strip() if _hex_to_rgb_tuple(self.title_fg_var.get().strip()) else t["text"]
+        tb_h = self._taskbar_height()
+        c.configure(bg=bg_col)
 
         # Optional 10px alignment grid
         if self.snap_grid_var.get():
             grid_col = "#1c1c1e" if self.theme_var.get() == "dark" else "#e2e2e7"
             for gx in range(GRID_SIZE, sw, GRID_SIZE):
-                c.create_line(gx * s, TASKBAR_H * s, gx * s, sh * s, fill=grid_col)
-            for gy in range(TASKBAR_H + GRID_SIZE, sh, GRID_SIZE):
+                c.create_line(gx * s, tb_h * s, gx * s, sh * s, fill=grid_col)
+            for gy in range(tb_h + GRID_SIZE, sh, GRID_SIZE):
                 c.create_line(0, gy * s, sw * s, gy * s, fill=grid_col)
 
         # UIWindow taskbar
-        c.create_rectangle(0, 0, sw * s, TASKBAR_H * s, fill=t["taskbar"], outline="")
+        c.create_rectangle(0, 0, sw * s, tb_h * s, fill=tb_col, outline="")
         title = self.screen_title_var.get().strip() or self.app_name_var.get().strip() or "App"
         font_sz = max(9, int(9 * s))
-        c.create_text((sw * s) / 2, (TASKBAR_H * s) / 2, text=title, fill=t["text"], font=("Consolas", font_sz, "bold"))
+        c.create_text((sw * s) / 2, (tb_h * s) / 2, text=title, fill=tt_col, font=("Consolas", font_sz, "bold"))
         if self.exit_btn_var.get():
-            sz = TASKBAR_H - 5
+            sz = max(16, tb_h - 5)
             ex = sw - sz - 2
-            ey = (TASKBAR_H - sz) // 2
+            ey = (tb_h - sz) // 2
             c.create_rectangle(ex * s, ey * s, (ex + sz) * s, (ey + sz) * s, fill=t["danger"], outline="")
             c.create_text((ex + sz / 2) * s, (ey + sz / 2) * s, text="X", fill="#ffffff", font=("Consolas", font_sz, "bold"))
 
@@ -819,12 +886,28 @@ class UIStudioPanel(ttk.Frame):
         ])
         if "Portrait" in self.orientation_var.get():
             lines.append("    gfx.set_rotation(0, redraw=False)")
-        lines.extend([
-            "    screen = gfx.UIWindow(",
+        win_args = [
             "        lcd,",
             f"        title={title!r},",
             "        on_exit=on_exit,",
-            f"        exit_button={self.exit_btn_var.get()},",
+        ]
+        bg_expr = _color_expr(self.screen_bg_var.get().strip())
+        if bg_expr:
+            win_args.append(f"        background={bg_expr},")
+        tb_expr = _color_expr(self.taskbar_bg_var.get().strip())
+        if tb_expr:
+            win_args.append(f"        taskbar_color={tb_expr},")
+        tt_expr = _color_expr(self.title_fg_var.get().strip())
+        if tt_expr:
+            win_args.append(f"        title_color={tt_expr},")
+        tb_h = self._taskbar_height()
+        if tb_h != TASKBAR_H:
+            win_args.append(f"        taskbar_height={tb_h},")
+        win_args.append(f"        exit_button={self.exit_btn_var.get()},")
+
+        lines.extend([
+            "    screen = gfx.UIWindow(",
+            *win_args,
             "    )",
             "",
         ])
@@ -930,6 +1013,10 @@ class UIStudioPanel(ttk.Frame):
             "app_version": self.app_version_var.get(),
             "screen_title": self.screen_title_var.get(),
             "theme": self.theme_var.get(),
+            "screen_bg": self.screen_bg_var.get(),
+            "taskbar_bg": self.taskbar_bg_var.get(),
+            "title_fg": self.title_fg_var.get(),
+            "taskbar_h": self.taskbar_h_var.get(),
             "orientation": self.orientation_var.get(),
             "exit_btn": self.exit_btn_var.get(),
             "widgets": self._snapshot(),
@@ -958,6 +1045,10 @@ class UIStudioPanel(ttk.Frame):
             self.app_version_var.set(data.get("app_version", "1.0.0"))
             self.screen_title_var.set(data.get("screen_title", "My App"))
             self.theme_var.set(data.get("theme", "dark"))
+            self.screen_bg_var.set(data.get("screen_bg", ""))
+            self.taskbar_bg_var.set(data.get("taskbar_bg", ""))
+            self.title_fg_var.set(data.get("title_fg", ""))
+            self.taskbar_h_var.set(str(data.get("taskbar_h", TASKBAR_H)))
             self.orientation_var.set(data.get("orientation", "Landscape (480x320)"))
             self.exit_btn_var.set(bool(data.get("exit_btn", True)))
             self._on_orientation_change()

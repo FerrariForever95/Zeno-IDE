@@ -77,22 +77,55 @@ class ToolchainManager:
         results.extend(self.check_micropython_deps())
         return results
 
+    def discover_idf_installations(self) -> list[str]:
+        """Scan common locations and saved IDE settings for existing ESP-IDF installations."""
+        from core.paths import get_idf_path
+        candidates: list[str] = []
+        saved = get_idf_path()
+        if saved:
+            candidates.append(saved)
+        env_idf = os.environ.get("IDF_PATH", "")
+        if env_idf:
+            candidates.append(env_idf)
+
+        search_roots = [
+            Path.home() / "esp",
+            Path.home() / ".espressif",
+            Path("/opt"),
+            Path.home(),
+        ]
+        for root in search_roots:
+            if not root.is_dir():
+                continue
+            if (root / "export.sh").exists():
+                candidates.append(str(root))
+            try:
+                for child in sorted(root.iterdir()):
+                    if child.is_dir() and "esp" in child.name.lower() and (child / "export.sh").exists():
+                        candidates.append(str(child))
+            except OSError:
+                continue
+
+        # Deduplicate preserving order
+        seen = set()
+        found = []
+        for c in candidates:
+            if not c:
+                continue
+            resolved = str(Path(c).expanduser())
+            if resolved not in seen and (Path(resolved) / "export.sh").exists():
+                seen.add(resolved)
+                found.append(resolved)
+        return found
+
     def find_likely_idf_path(self) -> str:
         """
         Best-effort auto-detection for common ESP-IDF install locations,
         so the IDE doesn't require a manual "Load ESP-IDF..." click every
         session. Checked in order; first match with export.sh wins.
         """
-        candidates = [
-            os.environ.get("IDF_PATH", ""),
-            str(Path.home() / "esp" / "esp-idf"),
-            str(Path.home() / ".espressif" / "esp-idf"),
-            "/opt/esp-idf",
-        ]
-        for c in candidates:
-            if c and (Path(c) / "export.sh").exists():
-                return c
-        return ""
+        found = self.discover_idf_installations()
+        return found[0] if found else ""
 
     def load_idf_env(self, idf_path: str) -> dict:
         """
@@ -116,5 +149,7 @@ class ToolchainManager:
             if "=" in line:
                 k, _, v = line.partition("=")
                 env[k] = v
+        os.environ.update(env)
+        self.idf_path_env = env.get("IDF_PATH", idf_path)
         log.info(f"Loaded ESP-IDF environment from {idf_path} ({len(env)} vars)")
         return env

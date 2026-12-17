@@ -16,9 +16,11 @@ OPT_LEVELS = ["-O0", "-O1", "-O2", "-Os", "-Og"]
 
 
 class ConfigPanel(ttk.Frame):
-    def __init__(self, parent, config_manager: ConfigManager):
+    def __init__(self, parent, config_manager: ConfigManager, layout=None):
         super().__init__(parent)
         self.cm = config_manager
+        self.layout = layout
+        self._update_status_callback = None
 
         self.columnconfigure(1, weight=1)
         self.rowconfigure(1, weight=1)
@@ -88,7 +90,25 @@ class ConfigPanel(ttk.Frame):
         bc = profile.board_config
 
         self._board_vars["target_board"] = tk.StringVar(value=bc.get("target_board", ""))
-        add_row(0, "Target Board:", ttk.Entry(form, textvariable=self._board_vars["target_board"]))
+        # Trace changes to target board to update layout immediately
+        self._board_vars["target_board"].trace_add("write", self._on_target_board_change)
+        # Get available boards from the ports/esp32/boards directory
+        available_boards = []
+        try:
+            boards_dir = self.layout.port_dir / "boards"
+            if boards_dir.is_dir():
+                available_boards = [d.name for d in boards_dir.iterdir() if d.is_dir()]
+                available_boards.sort()
+        except Exception:
+            # If we can't read the boards directory, fall back to an empty list
+            pass
+        target_board_combo = ttk.Combobox(
+            form,
+            textvariable=self._board_vars["target_board"],
+            values=available_boards,
+            state="normal"  # Allow editing for custom boards
+        )
+        target_board_combo.grid(row=0, column=1, sticky="ew", padx=4, pady=6)
 
         self._board_vars["flash_size_mb"] = tk.StringVar(value=str(bc.get("flash_size_mb", 16)))
         add_row(1, "Flash Size (MB):", ttk.Combobox(
@@ -149,6 +169,26 @@ class ConfigPanel(ttk.Frame):
                 k, _, v = line.partition("=")
                 overrides[k.strip()] = v.strip()
         profile.board_config["sdkconfig_overrides"] = overrides
+
+    def _on_target_board_change(self, *args):
+        """Called when target board selection changes."""
+        # Update layout with new board settings
+        new_board = self._board_vars["target_board"].get()
+        if new_board and self.layout:
+            try:
+                self.layout.set_board(new_board)
+                # Update status bar in main window if accessible
+                if self._update_status_callback:
+                    self._update_status_callback()
+            except Exception as e:
+                # Log error but don't prevent UI from working
+                from core.logging_util import get_logger
+                log = get_logger("config_panel")
+                log.warning(f"Failed to update layout for board '{new_board}': {e}")
+
+    def set_status_update_callback(self, callback):
+        """Set callback to update status bar in main window."""
+        self._update_status_callback = callback
 
     def _new_profile(self):
         name = simpledialog.askstring("New Profile", "Profile name:")

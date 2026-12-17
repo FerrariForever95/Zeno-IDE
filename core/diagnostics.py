@@ -76,12 +76,20 @@ class DiagnosticsEngine:
         status = self.toolchain.check_make()
         return DiagnosticResult("Make availability", status.found, status.notes or status.path)
 
+    def _repair_load_idf(self) -> str:
+        idf_path = self.toolchain.find_likely_idf_path()
+        if not idf_path:
+            raise RuntimeError("No ESP-IDF installation found (expected export.sh in ~/esp or ~/.espressif).")
+        env = self.toolchain.load_idf_env(idf_path)
+        return f"Loaded ESP-IDF from {idf_path} ({len(env)} vars)"
+
     def _check_idf_loaded(self) -> DiagnosticResult:
         status = self.toolchain.check_idf()
         return DiagnosticResult(
             "ESP-IDF loaded", status.found,
             status.notes or f"v{status.version} at {status.path}",
             repair_available=not status.found,
+            repair_fn=None if status.found else self._repair_load_idf,
         )
 
     def _check_idf_py_on_path(self) -> DiagnosticResult:
@@ -98,6 +106,7 @@ class DiagnosticsEngine:
             "idf.py NOT on PATH — load ESP-IDF via Toolchain tab, or check "
             "that export.sh ran successfully and IDF_PATH/export.sh exists",
             repair_available=not found,
+            repair_fn=None if found else self._repair_load_idf,
         )
 
     def _check_build_dir_writable(self) -> DiagnosticResult:

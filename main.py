@@ -13,6 +13,7 @@ Run:
 """
 
 import sys
+import threading
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 from pathlib import Path
@@ -29,6 +30,7 @@ from core.logging_util import get_logger
 
 from ui.project_explorer import ProjectExplorer
 from ui.editor import EditorPanel
+from ui.ui_studio_panel import UIStudioPanel
 from ui.config_panel import ConfigPanel
 from ui.console_panel import ConsolePanel
 from ui.git_panel import GitPanel
@@ -58,48 +60,58 @@ class ZenoIDE(tk.Tk):
             self._prompt_for_repo()
 
         self.config_manager = ConfigManager(self.layout)
+        active_board = self.config_manager.get_active_profile().board_config.get("target_board")
+        if active_board:
+            self.layout.set_board(active_board)
         self.workspace_manager = WorkspaceManager(self.layout)
         self.build_engine = BuildEngine(self.layout)
         self.firmware_manager = FirmwareManager(self.layout)
 
         self._build_menu()
         self._build_layout()
+        self._bind_shortcuts()
         self._load_plugins()
         self._auto_load_idf()
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
     def _auto_load_idf(self):
-        """
-        Auto-detect and load ESP-IDF's environment at startup, so idf.py is
-        actually on PATH for builds without a manual click. This is what was
-        missing before: the toolchain panel could "detect" IDF_PATH but never
-        pushed the resulting PATH/env into the build engine.
-        """
+        """Auto-detect and load ESP-IDF in the background so startup is non-blocking."""
         from core.toolchain_manager import ToolchainManager
         tm = ToolchainManager()
         idf_path = tm.find_likely_idf_path()
         if not idf_path:
             self.console_panel.build_tab.on_line(
                 "[startup] No ESP-IDF installation auto-detected. "
-                "Use Toolchain tab -> 'Load ESP-IDF...' and point it at "
-                "the folder containing export.sh (e.g. ~/esp/esp-idf)."
+                "Use Toolbar / Toolchain -> 'Open ESP32 Toolchain...' to select export.sh."
             )
             return
-        try:
-            env = tm.load_idf_env(idf_path)
-            self.build_engine.set_env_overrides(env)
-            self.toolchain_panel.loaded_env = env
-            idf_py_ok = "idf.py" in env.get("PATH", "")
-            self.console_panel.build_tab.on_line(
-                f"[startup] Auto-loaded ESP-IDF from {idf_path} "
-                f"(idf.py on PATH: {idf_py_ok})"
-            )
-            log.info(f"Auto-loaded ESP-IDF from {idf_path}")
-            self.toolchain_panel.refresh_toolchain()
-        except Exception as e:
-            self.console_panel.build_tab.on_line(f"[startup] Failed to auto-load ESP-IDF: {e}")
-            log.error(f"Auto-load ESP-IDF failed: {e}")
+
+        self.console_panel.build_tab.on_line(f"[startup] Loading ESP-IDF from {idf_path} ...")
+
+        def worker():
+            try:
+                env = tm.load_idf_env(idf_path)
+                def apply():
+                    self.build_engine.set_env_overrides(env)
+                    self.toolchain_panel.loaded_env = env
+                    import shutil
+                    idf_py_ok = shutil.which("idf.py") is not None
+                    self.console_panel.build_tab.on_line(
+                        f"[startup] Auto-loaded ESP-IDF from {idf_path} "
+                        f"(idf.py on PATH: {idf_py_ok})"
+                    )
+                    log.info(f"Auto-loaded ESP-IDF from {idf_path}")
+                    self.toolchain_panel.refresh_toolchain()
+                self.after(0, apply)
+            except Exception as e:
+                err = str(e)
+                log.error(f"Auto-load ESP-IDF failed: {err}")
+                self.after(0, lambda msg=err: self.console_panel.build_tab.on_line(
+                    f"[startup] Failed to auto-load ESP-IDF: {msg}"
+                ))
+
+        threading.Thread(target=worker, daemon=True).start()
 
     # ── Theming ──────────────────────────────────────────────────────────
     def _apply_theme(self):
@@ -111,14 +123,20 @@ class ZenoIDE(tk.Tk):
         style.configure(".", background=DARK_PANEL, foreground=DARK_FG, fieldbackground=DARK_PANEL)
         style.configure("TFrame", background=DARK_PANEL)
         style.configure("TLabel", background=DARK_PANEL, foreground=DARK_FG)
-        style.configure("TButton", background="#3c3c3c", foreground=DARK_FG, padding=4)
-        style.map("TButton", background=[("active", ACCENT)])
+        style.configure("TButton", background="#3c3c3c", foreground=DARK_FG, padding=(6, 2))
+        style.map("TButton", background=[("active", ACCENT), ("pressed", "#0a507a")])
+        style.configure("TEntry", fieldbackground="#3c3c3c", borderwidth=1)
+        style.configure("TCombobox", fieldbackground="#3c3c3c", background="#3c3c3c")
+        style.map("TCombobox", fieldbackground=[("readonly", "#3c3c3c")])
         style.configure("TNotebook", background=DARK_BG, borderwidth=0)
-        style.configure("TNotebook.Tab", background="#2d2d2d", foreground=DARK_FG, padding=(10, 4))
-        style.map("TNotebook.Tab", background=[("selected", DARK_PANEL)])
+        style.configure("TNotebook.Tab", background="#2d2d2d", foreground=DARK_FG, padding=(12, 6))
+        style.map("TNotebook.Tab", background=[("selected", DARK_PANEL)], foreground=[("selected", DARK_FG)])
         style.configure("Treeview", background="#1e1e1e", foreground=DARK_FG,
                          fieldbackground="#1e1e1e", borderwidth=0)
         style.configure("Treeview.Heading", background="#2d2d2d", foreground=DARK_FG)
+        style.configure("TSeparator", background="#3c3c3c")
+        style.configure("TLabelFrame", background=DARK_PANEL, foreground=DARK_FG)
+        style.configure("TLabelFrame.Label", background=DARK_PANEL, foreground=DARK_FG)
 
     def _prompt_for_repo(self):
         messagebox.showwarning(
@@ -150,12 +168,17 @@ class ZenoIDE(tk.Tk):
         menubar.add_cascade(label="Edit", menu=edit_menu)
 
         build_menu = tk.Menu(menubar, tearoff=0)
-        build_menu.add_command(label="Build (Incremental)", command=lambda: self._run_build(clean=False))
+        build_menu.add_command(label="Build (Incremental)", accelerator="F5", command=lambda: self._run_build(clean=False))
         build_menu.add_command(label="Clean Build", command=lambda: self._run_build(clean=True))
         build_menu.add_command(label="Cancel Build", command=lambda: self.build_engine.cancel())
+        build_menu.add_separator()
+        build_menu.add_command(label="Open Existing ESP32 Toolchain...", command=self._open_toolchain)
         menubar.add_cascade(label="Build", menu=build_menu)
 
         view_menu = tk.Menu(menubar, tearoff=0)
+        view_menu.add_command(label="Code Editor", command=lambda: self.center_notebook.select(self.editor_panel))
+        view_menu.add_command(label="UI Studio", command=lambda: self.center_notebook.select(self.ui_studio_panel))
+        view_menu.add_separator()
         view_menu.add_command(label="Split Editor", command=lambda: self.editor_panel.toggle_split())
         menubar.add_cascade(label="View", menu=view_menu)
 
@@ -181,6 +204,22 @@ class ZenoIDE(tk.Tk):
 
     # ── Main layout ──────────────────────────────────────────────────────
     def _build_layout(self):
+        # Quick-action toolbar
+        toolbar = ttk.Frame(self, padding=(6, 4))
+        toolbar.pack(fill="x", side="top")
+        ttk.Button(toolbar, text="Build", command=lambda: self._run_build(clean=False)).pack(side="left", padx=2)
+        ttk.Button(toolbar, text="Clean Build", command=lambda: self._run_build(clean=True)).pack(side="left", padx=2)
+        ttk.Button(toolbar, text="Stop", command=lambda: self.build_engine.cancel()).pack(side="left", padx=2)
+        ttk.Separator(toolbar, orient="vertical").pack(side="left", fill="y", padx=6)
+        ttk.Button(toolbar, text="Flash", command=self._focus_flash_tab).pack(side="left", padx=2)
+        ttk.Button(toolbar, text="Serial Monitor", command=self._focus_serial_tab).pack(side="left", padx=2)
+        ttk.Button(toolbar, text="ESP32 Toolchain...", command=self._open_toolchain).pack(side="left", padx=2)
+        ttk.Separator(toolbar, orient="vertical").pack(side="left", fill="y", padx=6)
+        ttk.Button(toolbar, text="UI Studio", command=lambda: self.center_notebook.select(self.ui_studio_panel)).pack(side="left", padx=2)
+
+        self._toolbar_board_lbl = ttk.Label(toolbar, text=f"Board: {self.layout.board}")
+        self._toolbar_board_lbl.pack(side="right", padx=6)
+
         main_paned = ttk.Panedwindow(self, orient="horizontal")
         main_paned.pack(fill="both", expand=True)
 
@@ -188,18 +227,30 @@ class ZenoIDE(tk.Tk):
         left_frame = ttk.Frame(main_paned, width=280)
         main_paned.add(left_frame, weight=1)
         self.project_explorer = ProjectExplorer(
-            left_frame, self.layout.repo, self.workspace_manager, self._open_file_in_editor
+            left_frame, self.layout.repo, self.workspace_manager, self._open_file_in_editor,
+            on_path_changed=self._on_explorer_path_changed,
         )
         self.project_explorer.pack(fill="both", expand=True)
 
-        # Center: Editor + Console (vertical split)
+        # Center: Editor / UI Studio + Console (vertical split)
         center_paned = ttk.Panedwindow(main_paned, orient="vertical")
         main_paned.add(center_paned, weight=4)
 
-        self.editor_panel = EditorPanel(center_paned)
-        center_paned.add(self.editor_panel, weight=3)
+        self.center_notebook = ttk.Notebook(center_paned)
+        center_paned.add(self.center_notebook, weight=3)
 
-        self.console_panel = ConsolePanel(center_paned, cwd=str(self.layout.port_dir))
+        self.editor_panel = EditorPanel(self.center_notebook)
+        self.center_notebook.add(self.editor_panel, text="Code Editor")
+
+        self.ui_studio_panel = UIStudioPanel(
+            self.center_notebook,
+            repo_root=self.layout.repo,
+            on_send_to_editor=self._send_studio_code_to_editor,
+            on_repo_changed=self.project_explorer.refresh,
+        )
+        self.center_notebook.add(self.ui_studio_panel, text="UI Studio")
+
+        self.console_panel = ConsolePanel(center_paned, cwd=str(self.layout.port_dir), firmware_manager=self.firmware_manager, layout=self.layout)
         center_paned.add(self.console_panel, weight=1)
 
         # Right: Tabbed tool panels (Build Config, Git, Toolchain, Firmware, Plugins)
@@ -209,8 +260,10 @@ class ZenoIDE(tk.Tk):
         self.right_notebook = ttk.Notebook(right_frame)
         self.right_notebook.pack(fill="both", expand=True)
 
-        self.config_panel = ConfigPanel(self.right_notebook, self.config_manager)
+        self.config_panel = ConfigPanel(self.right_notebook, self.config_manager, self.layout)
         self.right_notebook.add(self.config_panel, text="Build Config")
+        # Set up callback to update status bar when board changes
+        self.config_panel.set_status_update_callback(self._update_status_bar)
 
         self.git_panel = GitPanel(self.right_notebook, self.layout.repo)
         self.right_notebook.add(self.git_panel, text="Git")
@@ -218,7 +271,9 @@ class ZenoIDE(tk.Tk):
         self.toolchain_panel = ToolchainPanel(self.right_notebook, self.layout, build_engine=self.build_engine)
         self.right_notebook.add(self.toolchain_panel, text="Toolchain")
 
-        self.firmware_panel = FirmwarePanel(self.right_notebook, self.firmware_manager)
+        self.firmware_panel = FirmwarePanel(
+            self.right_notebook, self.firmware_manager, on_flash_firmware=self._flash_named_firmware
+        )
         self.right_notebook.add(self.firmware_panel, text="Firmware")
 
         self._plugin_tab_holder = self.right_notebook
@@ -230,8 +285,37 @@ class ZenoIDE(tk.Tk):
         )
         self.status_bar.pack(fill="x", side="bottom")
 
+    def _bind_shortcuts(self):
+        self.bind("<Control-s>", lambda e: self.editor_panel.save_active())
+        self.bind("<Control-S>", lambda e: self.editor_panel.save_active(save_as=True))
+        self.bind("<Control-f>", lambda e: self.editor_panel.open_find_replace())
+        self.bind("<Control-n>", lambda e: (self.center_notebook.select(self.editor_panel), self.editor_panel.new_file()))
+        self.bind("<F5>", lambda e: self._run_build(clean=False))
+
+    def _open_toolchain(self):
+        self.right_notebook.select(self.toolchain_panel)
+        self.toolchain_panel.open_existing_toolchain()
+
+    def _focus_flash_tab(self):
+        self.console_panel.nb.select(self.console_panel.flash_tab)
+
+    def _focus_serial_tab(self):
+        self.console_panel.nb.select(self.console_panel.serial_tab)
+
+    def _flash_named_firmware(self, name: str):
+        self.console_panel.flash_tab.select_firmware(name)
+        self.console_panel.nb.select(self.console_panel.flash_tab)
+
+    def _on_explorer_path_changed(self, old_path: Path, new_path: Path = None):
+        self.editor_panel.handle_path_changed(old_path, new_path)
+
     def _open_file_in_editor(self, path: Path):
         self.editor_panel.open_file(path)
+        self.center_notebook.select(self.editor_panel)
+
+    def _send_studio_code_to_editor(self, title: str, code: str):
+        self.editor_panel.open_generated_code(title, code)
+        self.center_notebook.select(self.editor_panel)
 
     # ── Plugins ──────────────────────────────────────────────────────────
     def _load_plugins(self):
@@ -285,6 +369,7 @@ class ZenoIDE(tk.Tk):
                 try:
                     dest = self.firmware_manager.save_firmware(name, profile, log_text, duration)
                     self.firmware_panel.refresh()
+                    self.console_panel.flash_tab._refresh_firmware_list()
                     messagebox.showinfo("Firmware Saved", f"Saved to:\n{dest}")
                 except Exception as e:
                     messagebox.showerror("Firmware Save Failed", str(e))
@@ -293,11 +378,20 @@ class ZenoIDE(tk.Tk):
             self.status_bar.configure(text=f"Build FAILED (exit {rc}) after {duration:.1f}s")
             messagebox.showerror("Build Failed", f"Build exited with code {rc}.\nSee Build Output console for details.")
 
+    def _update_status_bar(self):
+        """Update the status bar with current repo and board information."""
+        self.status_bar.configure(text=f"Repo: {self.layout.repo}   |   Board: {self.layout.board}")
+        if hasattr(self, "_toolbar_board_lbl"):
+            self._toolbar_board_lbl.configure(text=f"Board: {self.layout.board}")
+
     def _on_close(self):
         if self.build_engine.is_running():
             if not messagebox.askyesno("Exit", "A build is running. Exit anyway?"):
                 return
             self.build_engine.cancel()
+        if self.editor_panel.has_unsaved_changes():
+            if not messagebox.askyesno("Unsaved Changes", "You have unsaved editor tabs. Exit anyway?"):
+                return
         self.destroy()
 
 

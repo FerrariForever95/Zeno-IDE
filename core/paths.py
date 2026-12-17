@@ -57,6 +57,17 @@ def set_repo_path(path: str):
     save_ide_settings(settings)
 
 
+def get_idf_path() -> str:
+    """Return last-selected ESP-IDF path from IDE settings, if any."""
+    return load_ide_settings().get("idf_path", "")
+
+
+def set_idf_path(path: str):
+    settings = load_ide_settings()
+    settings["idf_path"] = str(path)
+    save_ide_settings(settings)
+
+
 class RepoLayout:
     """Derived paths for a given repo root, mirroring builder1.sh layout."""
 
@@ -89,3 +100,15 @@ class RepoLayout:
 
     def firmware_output_dir(self, firmware_name: str) -> Path:
         return self.firmware_root / firmware_name
+
+    def set_board(self, board: str):
+        """Update the board and all derived paths."""
+        self.board = board
+        self.build_dir = self.port_dir / f"build-{board}"
+        self.board_dir = self.port_dir / "boards" / board
+        self.mpconfigboard_h = self.board_dir / "mpconfigboard.h"
+        # Note: mpconfig_h, makeversionhdr, partition_* are board-independent
+        self.fw_bootloader = self.build_dir / "bootloader" / "bootloader.bin"
+        self.fw_partition = self.build_dir / "partition_table" / "partition-table.bin"
+        self.fw_micropython = self.build_dir / "micropython.bin"
+        self.build_sdkconfig = self.build_dir / "sdkconfig"

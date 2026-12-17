@@ -1,0 +1,958 @@
+"""
+ui_studio_panel.py — Zeno UI Studio (Visual UI Designer + ZenBlocks).
+
+Integrates:
+  * 480x320 interactive UI Designer targeting Zeno OS's Graphics.py API
+  * Live dark/light theme preview matching Graphics.THEMES
+  * ZenBlocks visual block-coding workspace (zenblocks/) synced with UI widgets
+  * MicroPython code generator producing Graphics.py-compatible Zeno OS apps
+"""
+
+import json
+import textwrap
+import tkinter as tk
+from tkinter import ttk, filedialog, messagebox, colorchooser
+from dataclasses import dataclass, field, asdict
+from pathlib import Path
+from typing import Callable, Optional
+
+from core.logging_util import get_logger
+from zenblocks.workspace import WorkspaceController
+from zenblocks.palette import PaletteController
+from zenblocks.component_factory import ComponentBlockFactory
+from zenblocks.code_generator import CodeGenerator
+
+log = get_logger("ui_studio")
+
+SCREEN_W = 480
+SCREEN_H = 320
+TASKBAR_H = 35
+GRID_SIZE = 10
+
+# Visual preview colours matching Graphics.py THEMES["dark"] and THEMES["light"]
+PREVIEW_THEMES = {
+    "dark": {
+        "bg": "#000000",
+        "surface": "#1c1c1e",
+        "surface_alt": "#2c2c2e",
+        "border": "#464648",
+        "text": "#ffffff",
+        "text_muted": "#96969b",
+        "taskbar": "#323232",
+        "accent": "#0a84ff",
+        "success": "#30d158",
+        "danger": "#ff453a",
+    },
+    "light": {
+        "bg": "#f2f2f7",
+        "surface": "#ffffff",
+        "surface_alt": "#e5e5ea",
+        "border": "#c6c6c8",
+        "text": "#141414",
+        "text_muted": "#6e6e73",
+        "taskbar": "#d7d7dc",
+        "accent": "#0a84ff",
+        "success": "#30d158",
+        "danger": "#ff453a",
+    },
+}
+
+WIDGET_DEFAULTS = {
+    "Button":      dict(w=120, h=36, label="Button",   color="", extra={}),
+    "Label":       dict(w=120, h=20, label="Label",    color="", extra={"scale": 1}),
+    "Toggle":      dict(w=54,  h=28, label="Toggle",   color="", extra={"value": False}),
+    "Checkbox":    dict(w=120, h=24, label="Checkbox", color="", extra={"value": False}),
+    "Slider":      dict(w=160, h=28, label="Slider",   color="", extra={"min_val": 0, "max_val": 100, "value": 50}),
+    "ProgressBar": dict(w=160, h=20, label="Progress", color="", extra={"value": 60, "show_percent": True}),
+    "Card":        dict(w=200, h=120, label="Card",    color="", extra={"title": "Card"}),
+    "List":        dict(w=180, h=110, label="List",    color="", extra={"items": "Item 1, Item 2, Item 3"}),
+    "Dropdown":    dict(w=150, h=34, label="Dropdown", color="", extra={"options": "Option 1, Option 2, Option 3"}),
+    "Tabs":        dict(w=240, h=36, label="Tabs",     color="", extra={"tabs": "Tab 1, Tab 2, Tab 3"}),
+    "Chart":       dict(w=180, h=100, label="Chart",   color="", extra={"mode": "line"}),
+    "Divider":     dict(w=200, h=4,  label="Divider",  color="", extra={}),
+}
+
+
+@dataclass
+class StudioWidget:
+    """In-memory representation of a Graphics.py widget on the 480x320 canvas."""
+    type: str
+    name: str
+    x: int
+    y: int
+    w: int
+    h: int
+    label: str = ""
+    color: str = ""  # hex "#rrggbb" or "" for theme default
+    action_type: str = "None"  # None | Print | Callback
+    action_arg: str = ""
+    extra: dict = field(default_factory=dict)
+
+
+def _hex_to_rgb_tuple(hex_color: str) -> Optional[tuple[int, int, int]]:
+    if not hex_color or not hex_color.startswith("#") or len(hex_color) != 7:
+        return None
+    try:
+        return (
+            int(hex_color[1:3], 16),
+            int(hex_color[3:5], 16),
+            int(hex_color[5:7], 16),
+        )
+    except ValueError:
+        return None
+
+
+def _color_expr(hex_color: str) -> Optional[str]:
+    rgb = _hex_to_rgb_tuple(hex_color)
+    if rgb is None:
+        return None
+    return f"gfx.color565({rgb[0]}, {rgb[1]}, {rgb[2]})"
+
+
+def _safe_ident(name: str, fallback: str = "widget") -> str:
+    cleaned = "".join(c if (c.isalnum() or c == "_") else "_" for c in name.strip())
+    if not cleaned or cleaned[0].isdigit():
+        cleaned = f"{fallback}_{cleaned}"
+    return cleaned
+
+
+class UIStudioPanel(ttk.Frame):
+    """Embeddable UI Studio combining Graphics.py visual designer and ZenBlocks."""
+
+    def __init__(
+        self,
+        parent,
+        repo_root: Path,
+        on_send_to_editor: Optional[Callable[[str, str], None]] = None,
+        on_repo_changed: Optional[Callable[[], None]] = None,
+    ):
+        super().__init__(parent)
+        self.repo_root = Path(repo_root)
+        self.on_send_to_editor = on_send_to_editor
+        self.on_repo_changed = on_repo_changed
+
+        self.widgets: list[StudioWidget] = []
+        self.selected: Optional[StudioWidget] = None
+        self._drag_state: Optional[dict] = None
+        self._counter_by_type: dict[str, int] = {}
+        self._undo_stack: list[list[dict]] = []
+        self._redo_stack: list[list[dict]] = []
+
+        # App metadata variables
+        self.app_name_var = tk.StringVar(value="MyZenoApp")
+        self.app_author_var = tk.StringVar(value="ZenoDev")
+        self.app_version_var = tk.StringVar(value="1.0.0")
+        self.screen_title_var = tk.StringVar(value="My App")
+        self.theme_var = tk.StringVar(value="dark")
+        self.orientation_var = tk.StringVar(value="Landscape (480x320)")
+        self.exit_btn_var = tk.BooleanVar(value=True)
+        self.snap_grid_var = tk.BooleanVar(value=True)
+
+        self.rowconfigure(1, weight=1)
+        self.columnconfigure(0, weight=1)
+
+        self._build_toolbar()
+        self._build_notebook()
+        self._redraw_canvas()
+
+    # ── Top Toolbar ───────────────────────────────────────────────────────
+    def _build_toolbar(self):
+        bar = ttk.Frame(self)
+        bar.grid(row=0, column=0, sticky="ew", padx=6, pady=4)
+
+        ttk.Label(bar, text="App:").pack(side="left", padx=(0, 2))
+        ttk.Entry(bar, textvariable=self.app_name_var, width=14).pack(side="left", padx=2)
+
+        ttk.Label(bar, text="Title:").pack(side="left", padx=(6, 2))
+        e_title = ttk.Entry(bar, textvariable=self.screen_title_var, width=14)
+        e_title.pack(side="left", padx=2)
+        self.screen_title_var.trace_add("write", lambda *_: self._redraw_canvas())
+
+        ttk.Label(bar, text="Theme:").pack(side="left", padx=(6, 2))
+        theme_cb = ttk.Combobox(
+            bar, textvariable=self.theme_var, values=["dark", "light"],
+            state="readonly", width=7,
+        )
+        theme_cb.pack(side="left", padx=2)
+        theme_cb.bind("<<ComboboxSelected>>", lambda *_: self._redraw_canvas())
+
+        orient_cb = ttk.Combobox(
+            bar, textvariable=self.orientation_var,
+            values=["Landscape (480x320)", "Portrait (320x480)"],
+            state="readonly", width=18,
+        )
+        orient_cb.pack(side="left", padx=4)
+        orient_cb.bind("<<ComboboxSelected>>", lambda *_: self._on_orientation_change())
+
+        ttk.Checkbutton(bar, text="Exit X", variable=self.exit_btn_var,
+                        command=self._redraw_canvas).pack(side="left", padx=4)
+        ttk.Checkbutton(bar, text="Snap 10px", variable=self.snap_grid_var,
+                        command=self._redraw_canvas).pack(side="left", padx=4)
+
+        ttk.Button(bar, text="Save .py...", command=self._save_to_repo).pack(side="right", padx=2)
+        ttk.Button(bar, text="Open in Code Editor", command=self._send_to_editor).pack(side="right", padx=2)
+        ttk.Button(bar, text="Load .zui", command=self._load_design).pack(side="right", padx=2)
+        ttk.Button(bar, text="Save .zui", command=self._save_design).pack(side="right", padx=2)
+        ttk.Button(bar, text="Clear All", command=self._clear_all).pack(side="right", padx=2)
+
+    # ── Main Notebook (Design / Blocks / Generated Code) ──────────────────
+    def _build_notebook(self):
+        self.nb = ttk.Notebook(self)
+        self.nb.grid(row=1, column=0, sticky="nsew", padx=4, pady=(0, 4))
+
+        self.design_tab = ttk.Frame(self.nb)
+        self.blocks_tab = ttk.Frame(self.nb)
+        self.code_tab = ttk.Frame(self.nb)
+
+        self.nb.add(self.design_tab, text="UI Design (480×320)")
+        self.nb.add(self.blocks_tab, text="Blocks (ZenBlocks)")
+        self.nb.add(self.code_tab, text="Generated Code (Graphics.py)")
+        self.nb.bind("<<NotebookTabChanged>>", self._on_tab_changed)
+
+        self._build_design_tab()
+        self._build_blocks_tab()
+        self._build_code_tab()
+
+    # ── Tab 1: Design Canvas ──────────────────────────────────────────────
+    def _build_design_tab(self):
+        self.design_tab.rowconfigure(0, weight=1)
+        self.design_tab.columnconfigure(1, weight=1)
+
+        # Left: Widget palette
+        pal = ttk.LabelFrame(self.design_tab, text="Graphics.py Widgets")
+        pal.grid(row=0, column=0, sticky="ns", padx=(4, 2), pady=4)
+
+        for wtype in WIDGET_DEFAULTS:
+            ttk.Button(
+                pal, text=f"+ {wtype}", width=15,
+                command=lambda wt=wtype: self._add_widget(wt),
+            ).pack(fill="x", padx=6, pady=2)
+
+        ttk.Separator(pal, orient="horizontal").pack(fill="x", padx=6, pady=6)
+        ttk.Button(pal, text="Duplicate (Ctrl+D)", command=self._duplicate_selected).pack(fill="x", padx=6, pady=2)
+        ttk.Button(pal, text="Center Horiz", command=lambda: self._center_selected(horiz=True)).pack(fill="x", padx=6, pady=2)
+        ttk.Button(pal, text="Center Vert", command=lambda: self._center_selected(vert=True)).pack(fill="x", padx=6, pady=2)
+        ttk.Button(pal, text="Undo (Ctrl+Z)", command=self._undo).pack(fill="x", padx=6, pady=2)
+        ttk.Button(pal, text="Redo (Ctrl+Y)", command=self._redo).pack(fill="x", padx=6, pady=2)
+        ttk.Button(pal, text="Delete Selected", command=self._delete_selected).pack(
+            fill="x", padx=6, pady=2
+        )
+
+        # Center: 480x320 Canvas holder
+        center = ttk.Frame(self.design_tab)
+        center.grid(row=0, column=1, sticky="nsew", padx=4, pady=4)
+        center.rowconfigure(0, weight=1)
+        center.columnconfigure(0, weight=1)
+
+        self.canvas = tk.Canvas(
+            center, width=SCREEN_W, height=SCREEN_H,
+            bg="#000000", highlightthickness=1, highlightbackground="#464648",
+        )
+        self.canvas.place(relx=0.5, rely=0.5, anchor="center")
+
+        self.canvas.bind("<ButtonPress-1>", self._on_canvas_press)
+        self.canvas.bind("<B1-Motion>", self._on_canvas_drag)
+        self.canvas.bind("<ButtonRelease-1>", self._on_canvas_release)
+        self.canvas.bind("<Delete>", lambda *_: self._delete_selected())
+        self.canvas.bind("<Control-z>", lambda *_: self._undo())
+        self.canvas.bind("<Control-y>", lambda *_: self._redo())
+        self.canvas.bind("<Control-d>", lambda *_: self._duplicate_selected())
+        self.canvas.bind("<Left>", lambda *_: self._nudge(-1, 0))
+        self.canvas.bind("<Right>", lambda *_: self._nudge(1, 0))
+        self.canvas.bind("<Up>", lambda *_: self._nudge(0, -1))
+        self.canvas.bind("<Down>", lambda *_: self._nudge(0, 1))
+        self.canvas.bind("<Shift-Left>", lambda *_: self._nudge(-10, 0))
+        self.canvas.bind("<Shift-Right>", lambda *_: self._nudge(10, 0))
+        self.canvas.bind("<Shift-Up>", lambda *_: self._nudge(0, -10))
+        self.canvas.bind("<Shift-Down>", lambda *_: self._nudge(0, 10))
+
+        # Right: Properties Inspector
+        insp = ttk.LabelFrame(self.design_tab, text="Properties")
+        insp.grid(row=0, column=2, sticky="ns", padx=(2, 4), pady=4)
+        insp.columnconfigure(1, weight=1)
+
+        self._prop_vars = {
+            "name": tk.StringVar(),
+            "label": tk.StringVar(),
+            "x": tk.StringVar(),
+            "y": tk.StringVar(),
+            "w": tk.StringVar(),
+            "h": tk.StringVar(),
+            "color": tk.StringVar(),
+            "action_type": tk.StringVar(),
+            "action_arg": tk.StringVar(),
+        }
+
+        rows = [
+            ("Name:", "name"),
+            ("Text/Label:", "label"),
+            ("X:", "x"),
+            ("Y:", "y"),
+            ("Width:", "w"),
+            ("Height:", "h"),
+        ]
+        for r, (lbl, key) in enumerate(rows):
+            ttk.Label(insp, text=lbl).grid(row=r, column=0, sticky="w", padx=6, pady=3)
+            ent = ttk.Entry(insp, textvariable=self._prop_vars[key], width=16)
+            ent.grid(row=r, column=1, sticky="ew", padx=6, pady=3)
+            ent.bind("<Return>", lambda *_: self._apply_properties())
+            ent.bind("<FocusOut>", lambda *_: self._apply_properties())
+
+        # Color picker row
+        r_col = len(rows)
+        ttk.Label(insp, text="Color:").grid(row=r_col, column=0, sticky="w", padx=6, pady=3)
+        col_row = ttk.Frame(insp)
+        col_row.grid(row=r_col, column=1, sticky="ew", padx=6, pady=3)
+        ttk.Entry(col_row, textvariable=self._prop_vars["color"], width=9).pack(side="left", fill="x", expand=True)
+        ttk.Button(col_row, text="Pick", width=4, command=self._pick_color).pack(side="left", padx=(2, 0))
+        ttk.Button(col_row, text="Theme", width=5, command=self._clear_color).pack(side="left", padx=(2, 0))
+
+        # Action row
+        r_act = r_col + 1
+        ttk.Label(insp, text="Action:").grid(row=r_act, column=0, sticky="w", padx=6, pady=3)
+        act_cb = ttk.Combobox(
+            insp, textvariable=self._prop_vars["action_type"],
+            values=["None", "Print", "Callback"], state="readonly", width=14,
+        )
+        act_cb.grid(row=r_act, column=1, sticky="ew", padx=6, pady=3)
+        act_cb.bind("<<ComboboxSelected>>", lambda *_: self._apply_properties())
+
+        ttk.Label(insp, text="Arg/Msg:").grid(row=r_act + 1, column=0, sticky="w", padx=6, pady=3)
+        arg_ent = ttk.Entry(insp, textvariable=self._prop_vars["action_arg"], width=16)
+        arg_ent.grid(row=r_act + 1, column=1, sticky="ew", padx=6, pady=3)
+        arg_ent.bind("<Return>", lambda *_: self._apply_properties())
+        arg_ent.bind("<FocusOut>", lambda *_: self._apply_properties())
+
+        ttk.Button(insp, text="Apply", command=self._apply_properties).grid(
+            row=r_act + 2, column=0, columnspan=2, sticky="ew", padx=6, pady=8
+        )
+
+    # ── Tab 2: ZenBlocks Workspace ────────────────────────────────────────
+    def _build_blocks_tab(self):
+        self.blocks_tab.rowconfigure(0, weight=1)
+        self.blocks_tab.columnconfigure(1, weight=1)
+
+        pal_frame = ttk.Frame(self.blocks_tab, width=300)
+        pal_frame.grid(row=0, column=0, sticky="nsew")
+        ws_frame = ttk.Frame(self.blocks_tab)
+        ws_frame.grid(row=0, column=1, sticky="nsew")
+
+        self.block_workspace = WorkspaceController(ws_frame)
+        self.block_palette = PaletteController(pal_frame, self.block_workspace)
+
+    # ── Tab 3: Generated Code Preview ─────────────────────────────────────
+    def _build_code_tab(self):
+        self.code_tab.rowconfigure(1, weight=1)
+        self.code_tab.columnconfigure(0, weight=1)
+
+        top = ttk.Frame(self.code_tab)
+        top.grid(row=0, column=0, sticky="ew", padx=6, pady=4)
+        ttk.Label(
+            top,
+            text="Live preview of generated MicroPython code (Graphics.py + zeno.ui)",
+        ).pack(side="left")
+        ttk.Button(top, text="Refresh", command=self._refresh_code_preview).pack(side="right", padx=2)
+
+        self.code_preview = tk.Text(
+            self.code_tab, bg="#1e1e1e", fg="#d4d4d4",
+            font=("Consolas", 10), wrap="none",
+        )
+        self.code_preview.grid(row=1, column=0, sticky="nsew", padx=6, pady=(0, 6))
+        sb = ttk.Scrollbar(self.code_tab, command=self.code_preview.yview)
+        sb.grid(row=1, column=1, sticky="ns")
+        self.code_preview.configure(yscrollcommand=sb.set)
+
+    # ── Widget Management & Undo/Redo ─────────────────────────────────────
+    def _screen_dims(self) -> tuple[int, int]:
+        if "Portrait" in self.orientation_var.get():
+            return 320, 480
+        return SCREEN_W, SCREEN_H
+
+    def _on_orientation_change(self):
+        sw, sh = self._screen_dims()
+        self.canvas.configure(width=sw, height=sh)
+        self._redraw_canvas()
+
+    def _snapshot(self) -> list[dict]:
+        return [asdict(w) for w in self.widgets]
+
+    def _push_undo(self):
+        self._undo_stack.append(self._snapshot())
+        if len(self._undo_stack) > 50:
+            self._undo_stack.pop(0)
+        self._redo_stack.clear()
+
+    def _restore_snapshot(self, snap: list[dict]):
+        self.widgets = [StudioWidget(**d) for d in snap]
+        self.selected = self.widgets[-1] if self.widgets else None
+        self._populate_inspector()
+        self._sync_blocks_palette()
+        self._redraw_canvas()
+
+    def _undo(self):
+        if not self._undo_stack:
+            return
+        self._redo_stack.append(self._snapshot())
+        self._restore_snapshot(self._undo_stack.pop())
+
+    def _redo(self):
+        if not self._redo_stack:
+            return
+        self._undo_stack.append(self._snapshot())
+        self._restore_snapshot(self._redo_stack.pop())
+
+    def _duplicate_selected(self):
+        if not self.selected:
+            return
+        self._push_undo()
+        sw, sh = self._screen_dims()
+        orig = self.selected
+        idx = self._counter_by_type.get(orig.type, 0) + 1
+        self._counter_by_type[orig.type] = idx
+        dup = StudioWidget(
+            type=orig.type,
+            name=f"{orig.type.lower()}_{idx}",
+            x=min(sw - orig.w, orig.x + 10),
+            y=min(sh - orig.h, orig.y + 10),
+            w=orig.w,
+            h=orig.h,
+            label=orig.label,
+            color=orig.color,
+            action_type=orig.action_type,
+            action_arg=orig.action_arg,
+            extra=dict(orig.extra),
+        )
+        self.widgets.append(dup)
+        self._select_widget(dup)
+        self._sync_blocks_palette()
+        self._redraw_canvas()
+
+    def _center_selected(self, horiz: bool = False, vert: bool = False):
+        if not self.selected:
+            return
+        self._push_undo()
+        sw, sh = self._screen_dims()
+        if horiz:
+            self.selected.x = max(0, (sw - self.selected.w) // 2)
+        if vert:
+            self.selected.y = max(TASKBAR_H, TASKBAR_H + (sh - TASKBAR_H - self.selected.h) // 2)
+        self._populate_inspector()
+        self._redraw_canvas()
+
+    def _nudge(self, dx: int, dy: int):
+        if not self.selected:
+            return
+        sw, sh = self._screen_dims()
+        self.selected.x = max(0, min(sw - self.selected.w, self.selected.x + dx))
+        self.selected.y = max(0, min(sh - self.selected.h, self.selected.y + dy))
+        self._populate_inspector()
+        self._redraw_canvas()
+
+    def _add_widget(self, wtype: str):
+        self._push_undo()
+        sw, sh = self._screen_dims()
+        spec = WIDGET_DEFAULTS[wtype]
+        idx = self._counter_by_type.get(wtype, 0) + 1
+        self._counter_by_type[wtype] = idx
+
+        offset = ((len(self.widgets) * 14) % 120)
+        x = 20 + offset
+        y = TASKBAR_H + 15 + (offset // 2)
+        if self.snap_grid_var.get():
+            x = (x // GRID_SIZE) * GRID_SIZE
+            y = (y // GRID_SIZE) * GRID_SIZE
+
+        name = f"{wtype.lower()}_{idx}"
+        label = spec["label"] if wtype not in ("Button", "Label", "Checkbox") else f"{spec['label']} {idx}"
+        w = StudioWidget(
+            type=wtype,
+            name=name,
+            x=min(x, sw - spec["w"]),
+            y=min(y, sh - spec["h"]),
+            w=spec["w"],
+            h=spec["h"],
+            label=label,
+            color=spec["color"],
+            extra=dict(spec["extra"]),
+        )
+        self.widgets.append(w)
+        self._select_widget(w)
+        self._sync_blocks_palette()
+        self._redraw_canvas()
+
+    def _delete_selected(self):
+        if not self.selected:
+            return
+        self._push_undo()
+        if self.selected in self.widgets:
+            self.widgets.remove(self.selected)
+        self.selected = self.widgets[-1] if self.widgets else None
+        self._populate_inspector()
+        self._sync_blocks_palette()
+        self._redraw_canvas()
+
+    def _clear_all(self):
+        if self.widgets and not messagebox.askyesno("Clear UI Studio", "Remove all widgets and blocks?"):
+            return
+        self.widgets.clear()
+        self.selected = None
+        self._counter_by_type.clear()
+        self.block_workspace.clear()
+        self._populate_inspector()
+        self._redraw_canvas()
+        self._refresh_code_preview()
+
+    def _select_widget(self, w: Optional[StudioWidget]):
+        self.selected = w
+        self._populate_inspector()
+
+    def _populate_inspector(self):
+        w = self.selected
+        if not w:
+            for v in self._prop_vars.values():
+                v.set("")
+            return
+        self._prop_vars["name"].set(w.name)
+        self._prop_vars["label"].set(w.label)
+        self._prop_vars["x"].set(str(w.x))
+        self._prop_vars["y"].set(str(w.y))
+        self._prop_vars["w"].set(str(w.w))
+        self._prop_vars["h"].set(str(w.h))
+        self._prop_vars["color"].set(w.color)
+        self._prop_vars["action_type"].set(w.action_type)
+        self._prop_vars["action_arg"].set(w.action_arg)
+
+    def _apply_properties(self):
+        w = self.selected
+        if not w:
+            return
+        w.name = _safe_ident(self._prop_vars["name"].get(), w.type.lower())
+        w.label = self._prop_vars["label"].get()
+        try:
+            w.x = max(0, min(SCREEN_W - 10, int(self._prop_vars["x"].get())))
+            w.y = max(0, min(SCREEN_H - 10, int(self._prop_vars["y"].get())))
+            w.w = max(10, min(SCREEN_W, int(self._prop_vars["w"].get())))
+            w.h = max(4, min(SCREEN_H, int(self._prop_vars["h"].get())))
+        except ValueError:
+            pass
+        w.color = self._prop_vars["color"].get().strip()
+        w.action_type = self._prop_vars["action_type"].get() or "None"
+        w.action_arg = self._prop_vars["action_arg"].get()
+        self._sync_blocks_palette()
+        self._redraw_canvas()
+
+    def _pick_color(self):
+        if not self.selected:
+            return
+        _, hex_col = colorchooser.askcolor(color=self.selected.color or "#0a84ff", parent=self)
+        if hex_col:
+            self._prop_vars["color"].set(hex_col)
+            self._apply_properties()
+
+    def _clear_color(self):
+        if not self.selected:
+            return
+        self._prop_vars["color"].set("")
+        self._apply_properties()
+
+    def _sync_blocks_palette(self):
+        ComponentBlockFactory.register_all_widgets(self.widgets)
+        if self.block_palette.active_category == "UI Components":
+            self.block_palette.refresh_blocks()
+
+    # ── Canvas Rendering & Drag/Resize ────────────────────────────────────
+    def _redraw_canvas(self):
+        c = self.canvas
+        c.delete("all")
+        sw, sh = self._screen_dims()
+        t = PREVIEW_THEMES.get(self.theme_var.get(), PREVIEW_THEMES["dark"])
+        c.configure(bg=t["bg"])
+
+        # Optional 10px alignment grid
+        if self.snap_grid_var.get():
+            grid_col = "#1c1c1e" if self.theme_var.get() == "dark" else "#e2e2e7"
+            for gx in range(GRID_SIZE, sw, GRID_SIZE):
+                c.create_line(gx, TASKBAR_H, gx, sh, fill=grid_col)
+            for gy in range(TASKBAR_H + GRID_SIZE, sh, GRID_SIZE):
+                c.create_line(0, gy, sw, gy, fill=grid_col)
+
+        # UIWindow taskbar
+        c.create_rectangle(0, 0, sw, TASKBAR_H, fill=t["taskbar"], outline="")
+        title = self.screen_title_var.get().strip() or self.app_name_var.get().strip() or "App"
+        c.create_text(sw // 2, TASKBAR_H // 2, text=title, fill=t["text"], font=("Consolas", 10, "bold"))
+        if self.exit_btn_var.get():
+            sz = TASKBAR_H - 5
+            ex = sw - sz - 2
+            ey = (TASKBAR_H - sz) // 2
+            c.create_rectangle(ex, ey, ex + sz, ey + sz, fill=t["danger"], outline="")
+            c.create_text(ex + sz // 2, ey + sz // 2, text="X", fill="#ffffff", font=("Consolas", 10, "bold"))
+
+        # Widgets
+        for w in self.widgets:
+            self._draw_widget(w, t)
+
+    def _draw_widget(self, w: StudioWidget, t: dict):
+        c = self.canvas
+        x, y, ww, hh = w.x, w.y, w.w, w.h
+        col = w.color if _hex_to_rgb_tuple(w.color) else None
+
+        if w.type == "Button":
+            fill = col or t["accent"]
+            c.create_rectangle(x, y, x + ww, y + hh, fill=fill, outline=t["border"])
+            c.create_text(x + ww // 2, y + hh // 2, text=w.label, fill="#ffffff", font=("Consolas", 9, "bold"))
+        elif w.type == "Label":
+            c.create_text(x + 2, y + hh // 2, text=w.label, fill=col or t["text"], anchor="w", font=("Consolas", 9))
+        elif w.type == "Toggle":
+            fill = col or t["surface_alt"]
+            c.create_rectangle(x, y, x + ww, y + hh, fill=fill, outline=t["border"])
+            r = min(ww, hh) // 2 - 2
+            c.create_oval(x + 4, y + hh // 2 - r, x + 4 + 2 * r, y + hh // 2 + r, fill="#ffffff", outline="")
+        elif w.type == "Checkbox":
+            bs = min(22, hh)
+            c.create_rectangle(x, y, x + bs, y + bs, fill=t["surface"], outline=col or t["border"])
+            c.create_text(x + bs + 8, y + hh // 2, text=w.label, fill=t["text"], anchor="w", font=("Consolas", 9))
+        elif w.type == "Slider":
+            c.create_rectangle(x, y + hh // 3, x + ww, y + 2 * hh // 3, fill=t["surface_alt"], outline="")
+            c.create_rectangle(x, y + hh // 3, x + ww // 2, y + 2 * hh // 3, fill=col or t["accent"], outline="")
+            c.create_oval(x + ww // 2 - 8, y + hh // 2 - 8, x + ww // 2 + 8, y + hh // 2 + 8, fill="#ffffff", outline=t["border"])
+        elif w.type == "ProgressBar":
+            c.create_rectangle(x, y, x + ww, y + hh, fill=t["surface_alt"], outline=t["border"])
+            c.create_rectangle(x, y, x + int(ww * 0.6), y + hh, fill=col or t["success"], outline="")
+            c.create_text(x + ww // 2, y + hh // 2, text="60%", fill=t["text"], font=("Consolas", 8))
+        elif w.type == "Card":
+            c.create_rectangle(x, y, x + ww, y + hh, fill=col or t["surface"], outline=t["border"])
+            c.create_text(x + 8, y + 10, text=w.label or "Card", fill=t["text"], anchor="w", font=("Consolas", 9, "bold"))
+            c.create_line(x + 6, y + 22, x + ww - 6, y + 22, fill=t["border"])
+        elif w.type == "List":
+            c.create_rectangle(x, y, x + ww, y + hh, fill=t["surface"], outline=t["border"])
+            for i, item in enumerate(["Item 1", "Item 2", "Item 3"]):
+                iy = y + 6 + i * 24
+                if iy + 18 < y + hh:
+                    c.create_text(x + 8, iy + 8, text=item, fill=t["text"], anchor="w", font=("Consolas", 9))
+        elif w.type == "Dropdown":
+            c.create_rectangle(x, y, x + ww, y + hh, fill=t["surface_alt"], outline=t["border"])
+            c.create_text(x + 10, y + hh // 2, text="Option 1", fill=t["text"], anchor="w", font=("Consolas", 9))
+            c.create_text(x + ww - 14, y + hh // 2, text="▼", fill=t["text"], font=("Consolas", 8))
+        elif w.type == "Tabs":
+            c.create_rectangle(x, y, x + ww, y + hh, fill=t["surface"], outline=t["border"])
+            tw = ww // 3
+            c.create_rectangle(x + 2, y + 2, x + tw - 2, y + hh - 2, fill=col or t["accent"], outline="")
+            for i, name in enumerate(["Tab 1", "Tab 2", "Tab 3"]):
+                c.create_text(x + i * tw + tw // 2, y + hh // 2, text=name,
+                              fill="#ffffff" if i == 0 else t["text_muted"], font=("Consolas", 8))
+        elif w.type == "Chart":
+            c.create_rectangle(x, y, x + ww, y + hh, fill=t["surface"], outline=t["border"])
+            pts = [x + 6, y + hh - 16, x + ww // 3, y + hh // 2, x + 2 * ww // 3, y + hh // 3, x + ww - 6, y + 14]
+            c.create_line(*pts, fill=col or t["accent"], width=2)
+        elif w.type == "Divider":
+            c.create_line(x, y + hh // 2, x + ww, y + hh // 2, fill=col or t["border"], width=2)
+
+        if w is self.selected:
+            c.create_rectangle(x - 1, y - 1, x + ww + 1, y + hh + 1, outline="#ffaa00", dash=(3, 2))
+            c.create_rectangle(x + ww - 6, y + hh - 6, x + ww + 2, y + hh + 2, fill="#ffaa00", outline="")
+
+    def _hit_test(self, px: int, py: int) -> tuple[Optional[StudioWidget], str]:
+        for w in reversed(self.widgets):
+            if w.x + w.w - 8 <= px <= w.x + w.w + 4 and w.y + w.h - 8 <= py <= w.y + w.h + 4:
+                return w, "resize"
+            if w.x <= px <= w.x + w.w and w.y <= py <= w.y + w.h:
+                return w, "move"
+        return None, ""
+
+    def _on_canvas_press(self, event):
+        self.canvas.focus_set()
+        w, mode = self._hit_test(event.x, event.y)
+        self._select_widget(w)
+        if w:
+            self._drag_state = {
+                "widget": w, "mode": mode,
+                "start_x": event.x, "start_y": event.y,
+                "orig_x": w.x, "orig_y": w.y,
+                "orig_w": w.w, "orig_h": w.h,
+            }
+        else:
+            self._drag_state = None
+        self._redraw_canvas()
+
+    def _on_canvas_drag(self, event):
+        if not self._drag_state:
+            return
+        st = self._drag_state
+        w = st["widget"]
+        dx = event.x - st["start_x"]
+        dy = event.y - st["start_y"]
+        snap = GRID_SIZE if self.snap_grid_var.get() else 1
+
+        if st["mode"] == "move":
+            sw, sh = self._screen_dims()
+            nx = max(0, min(sw - w.w, st["orig_x"] + dx))
+            ny = max(0, min(sh - w.h, st["orig_y"] + dy))
+            w.x = (nx // snap) * snap
+            w.y = (ny // snap) * snap
+        elif st["mode"] == "resize":
+            sw, sh = self._screen_dims()
+            nw = max(16, min(sw - w.x, st["orig_w"] + dx))
+            nh = max(4 if w.type == "Divider" else 14, min(sh - w.y, st["orig_h"] + dy))
+            w.w = (nw // snap) * snap
+            w.h = (nh // snap) * snap
+
+        self._populate_inspector()
+        self._redraw_canvas()
+
+    def _on_canvas_release(self, event):
+        self._drag_state = None
+
+    # ── Code Generation (Graphics.py API) ─────────────────────────────────
+    def generate_code(self) -> str:
+        app_name = self.app_name_var.get().strip() or "MyZenoApp"
+        author = self.app_author_var.get().strip() or "ZenoDev"
+        version = self.app_version_var.get().strip() or "1.0.0"
+        title = self.screen_title_var.get().strip() or app_name
+        mode = self.theme_var.get()
+
+        lines = [
+            "# Auto-generated by Zeno OS IDE — UI Studio",
+            f"# App: {app_name} (v{version}) by {author}",
+            "",
+            "import sys",
+            "import time",
+            "import zeno",
+            "",
+            'if "/bin/Graphics" not in sys.path:',
+            '    sys.path.append("/bin/Graphics")',
+            "",
+            "import Graphics as gfx",
+            "",
+            'lcd = getattr(zeno, "ui", None)',
+            "if lcd is None:",
+            "    import lcd as lcd",
+            "    zeno.ui = lcd",
+            "",
+            "gfx.bind_lcd(lcd)",
+            "",
+            f"APP_NAME    = {app_name!r}",
+            f"APP_AUTHOR  = {author!r}",
+            f"APP_VERSION = {version!r}",
+            "",
+            "screen = None",
+            "",
+            "",
+            "def on_exit():",
+            "    if screen is not None:",
+            "        for w in screen.widgets:",
+            "            try:",
+            "                w.destroy()",
+            "            except Exception:",
+            "                pass",
+            "        if screen.exit_btn is not None:",
+            "            try:",
+            "                screen.exit_btn.destroy()",
+            "            except Exception:",
+            "                pass",
+            "        screen.close(animate=False)",
+            '    if "APP_EXIT" in globals():',
+            "        raise APP_EXIT",
+            "    raise SystemExit(0)",
+            "",
+        ]
+
+        # Include ZenBlocks AST-generated logic if any blocks exist
+        block_code = CodeGenerator.generate(self.block_workspace.graph).strip()
+        if block_code:
+            lines.append("# --- ZenBlocks Logic ---")
+            lines.append(block_code)
+            lines.append("")
+
+        # Generate widget callbacks
+        handlers = {}
+        for w in self.widgets:
+            if w.action_type == "None":
+                continue
+            fn_name = f"on_{_safe_ident(w.name)}"
+            handlers[w.name] = fn_name
+            arg_sig = "*args" if w.type in ("Toggle", "Checkbox", "Slider", "List", "Dropdown", "Tabs") else ""
+            lines.append(f"def {fn_name}({arg_sig}):")
+            if w.action_type == "Print":
+                msg = w.action_arg or f"{w.name} triggered"
+                lines.append(f"    print({msg!r})")
+            elif w.action_type == "Callback" and w.action_arg.strip():
+                lines.append(f"    {w.action_arg.strip()}")
+            else:
+                lines.append("    pass")
+            lines.append("")
+
+        lines.extend([
+            "def main():",
+            "    global screen",
+            f"    gfx.set_mode({mode!r}, redraw=False, persist=False)",
+        ])
+        if "Portrait" in self.orientation_var.get():
+            lines.append("    gfx.set_rotation(0, redraw=False)")
+        lines.extend([
+            "    screen = gfx.UIWindow(",
+            "        lcd,",
+            f"        title={title!r},",
+            "        on_exit=on_exit,",
+            f"        exit_button={self.exit_btn_var.get()},",
+            "    )",
+            "",
+        ])
+
+        dividers = []
+        for w in self.widgets:
+            vname = _safe_ident(w.name)
+            ce = _color_expr(w.color)
+            h = handlers.get(w.name, "None")
+
+            if w.type == "Button":
+                c_arg = f", color={ce}" if ce else ""
+                lines.append(f"    {vname} = gfx.UIButton(lcd, {w.x}, {w.y}, {w.w}, {w.h}, {w.label!r}, action={h}{c_arg})")
+                lines.append(f"    screen.add({vname})")
+            elif w.type == "Label":
+                c_arg = f", color={ce}" if ce else ""
+                lines.append(f"    {vname} = gfx.UILabel(lcd, {w.x}, {w.y}, {w.label!r}{c_arg})")
+                lines.append(f"    screen.add({vname})")
+            elif w.type == "Toggle":
+                c_arg = f", on_color={ce}" if ce else ""
+                lines.append(f"    {vname} = gfx.UIToggle(lcd, {w.x}, {w.y}, {w.w}, {w.h}, onchange={h}{c_arg})")
+                lines.append(f"    screen.add({vname})")
+            elif w.type == "Checkbox":
+                c_arg = f", color={ce}" if ce else ""
+                lines.append(f"    {vname} = gfx.UICheckbox(lcd, {w.x}, {w.y}, {w.label!r}, onchange={h}{c_arg})")
+                lines.append(f"    screen.add({vname})")
+            elif w.type == "Slider":
+                c_arg = f", color={ce}" if ce else ""
+                lines.append(f"    {vname} = gfx.UISlider(lcd, {w.x}, {w.y}, {w.w}, {w.h}, onchange={h}{c_arg})")
+                lines.append(f"    screen.add({vname})")
+            elif w.type == "ProgressBar":
+                c_arg = f", color={ce}" if ce else ""
+                lines.append(f"    {vname} = gfx.UIProgressBar(lcd, {w.x}, {w.y}, {w.w}, {w.h}, value=60, show_percent=True{c_arg})")
+                lines.append(f"    screen.add({vname})")
+            elif w.type == "Card":
+                c_arg = f", bg={ce}" if ce else ""
+                lines.append(f"    {vname} = gfx.UICard(lcd, {w.x}, {w.y}, {w.w}, {w.h}, title={w.label!r}{c_arg})")
+                lines.append(f"    screen.add({vname})")
+            elif w.type == "List":
+                lines.append(f"    {vname} = gfx.UIList(lcd, {w.x}, {w.y}, {w.w}, {w.h}, items=['Item 1', 'Item 2', 'Item 3'], onselect={h})")
+                lines.append(f"    screen.add({vname})")
+            elif w.type == "Dropdown":
+                lines.append(f"    {vname} = gfx.UIDropdown(lcd, {w.x}, {w.y}, {w.w}, {w.h}, options=['Option 1', 'Option 2', 'Option 3'], onchange={h})")
+                lines.append(f"    screen.add({vname})")
+            elif w.type == "Tabs":
+                lines.append(f"    {vname} = gfx.UITabs(lcd, {w.x}, {w.y}, {w.w}, {w.h}, tabs=['Tab 1', 'Tab 2', 'Tab 3'], onchange={h})")
+                lines.append(f"    screen.add({vname})")
+            elif w.type == "Chart":
+                c_arg = f", color={ce}" if ce else ""
+                lines.append(f"    {vname} = gfx.UIChart(lcd, {w.x}, {w.y}, {w.w}, {w.h}, data=[20, 45, 30, 75, 60]{c_arg})")
+                lines.append(f"    screen.add({vname})")
+            elif w.type == "Divider":
+                col = ce or 'gfx.theme("border")'
+                dividers.append(f"    gfx.draw_hline({w.x}, {w.y + w.h // 2}, {w.w}, {col})")
+
+        lines.append("")
+        lines.append("    screen.start(animate=False)")
+        lines.extend(dividers)
+        lines.extend([
+            "",
+            "    while True:",
+            "        screen.poll()",
+            "        time.sleep_ms(25)",
+            "",
+            "",
+            "main()",
+            "",
+        ])
+        return "\n".join(lines)
+
+    def _on_tab_changed(self, event=None):
+        sel = self.nb.select()
+        if sel == str(self.code_tab):
+            self._refresh_code_preview()
+
+    def _refresh_code_preview(self):
+        code = self.generate_code()
+        self.code_preview.delete("1.0", "end")
+        self.code_preview.insert("1.0", code)
+
+    def _send_to_editor(self):
+        code = self.generate_code()
+        app_name = _safe_ident(self.app_name_var.get(), "app")
+        if self.on_send_to_editor:
+            self.on_send_to_editor(f"{app_name}.py", code)
+
+    def _save_design(self):
+        app_name = _safe_ident(self.app_name_var.get(), "app")
+        initial_dir = self.repo_root if self.repo_root.exists() else Path.home()
+        path = filedialog.asksaveasfilename(
+            parent=self,
+            title="Save UI Studio Design",
+            initialdir=str(initial_dir),
+            initialfile=f"{app_name}.zui.json",
+            defaultextension=".zui.json",
+            filetypes=[("Zeno UI Design", "*.zui.json"), ("JSON", "*.json")],
+        )
+        if not path:
+            return
+        payload = {
+            "app_name": self.app_name_var.get(),
+            "app_author": self.app_author_var.get(),
+            "app_version": self.app_version_var.get(),
+            "screen_title": self.screen_title_var.get(),
+            "theme": self.theme_var.get(),
+            "orientation": self.orientation_var.get(),
+            "exit_btn": self.exit_btn_var.get(),
+            "widgets": self._snapshot(),
+        }
+        try:
+            Path(path).write_text(json.dumps(payload, indent=2))
+            messagebox.showinfo("Saved", f"Design saved to:\n{path}")
+        except OSError as e:
+            messagebox.showerror("Save Failed", str(e))
+
+    def _load_design(self):
+        initial_dir = self.repo_root if self.repo_root.exists() else Path.home()
+        path = filedialog.askopenfilename(
+            parent=self,
+            title="Load UI Studio Design",
+            initialdir=str(initial_dir),
+            filetypes=[("Zeno UI Design", "*.zui.json"), ("JSON", "*.json")],
+        )
+        if not path:
+            return
+        try:
+            data = json.loads(Path(path).read_text())
+            self._push_undo()
+            self.app_name_var.set(data.get("app_name", "MyZenoApp"))
+            self.app_author_var.set(data.get("app_author", "ZenoDev"))
+            self.app_version_var.set(data.get("app_version", "1.0.0"))
+            self.screen_title_var.set(data.get("screen_title", "My App"))
+            self.theme_var.set(data.get("theme", "dark"))
+            self.orientation_var.set(data.get("orientation", "Landscape (480x320)"))
+            self.exit_btn_var.set(bool(data.get("exit_btn", True)))
+            self._on_orientation_change()
+            self._restore_snapshot(data.get("widgets", []))
+        except (OSError, json.JSONDecodeError, TypeError) as e:
+            messagebox.showerror("Load Failed", str(e))
+
+    def _save_to_repo(self):
+        code = self.generate_code()
+        app_name = _safe_ident(self.app_name_var.get(), "app")
+        initial_dir = self.repo_root if self.repo_root.exists() else Path.home()
+        path = filedialog.asksaveasfilename(
+            parent=self,
+            title="Save Zeno UI App",
+            initialdir=str(initial_dir),
+            initialfile=f"{app_name}.py",
+            defaultextension=".py",
+            filetypes=[("Python files", "*.py"), ("All files", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            Path(path).write_text(code)
+            log.info(f"Saved UI Studio app to {path}")
+            if self.on_repo_changed:
+                self.on_repo_changed()
+            messagebox.showinfo("Saved", f"Saved app to:\n{path}")
+        except OSError as e:
+            messagebox.showerror("Save Failed", str(e))

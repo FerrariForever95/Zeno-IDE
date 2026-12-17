@@ -3,6 +3,7 @@ git_panel.py — Git Integration panel: status, diff, commit, branches,
 pull, push, stash, history.
 """
 
+import threading
 import tkinter as tk
 from tkinter import ttk, messagebox, simpledialog
 
@@ -66,18 +67,41 @@ class GitPanel(ttk.Frame):
             log.error(str(e))
             return None
 
+    def _run_async(self, fn, *args, on_done=None, success_msg=None, **kwargs):
+        """Run a GitIntegration call off the UI thread so network ops don't freeze Tkinter."""
+        def worker():
+            try:
+                res = fn(*args, **kwargs)
+                def finish():
+                    if success_msg:
+                        messagebox.showinfo("Git", success_msg)
+                    if on_done:
+                        on_done(res)
+                self.after(0, finish)
+            except GitError as e:
+                err = str(e)
+                log.error(err)
+                self.after(0, lambda msg=err: messagebox.showerror("Git Error", msg))
+        threading.Thread(target=worker, daemon=True).start()
+
     def refresh(self):
         if not self.git.is_repo():
             self.branch_label.configure(text="Not a git repository")
             return
-        branch = self._safe(self.git.current_branch)
-        if branch:
-            self.branch_label.configure(text=f"Branch: {branch}")
+        def load():
+            branch = self.git.current_branch()
+            statuses = self.git.status()
+            return branch, statuses
 
-        self.status_list.delete(0, "end")
-        statuses = self._safe(self.git.status) or []
-        for s in statuses:
-            self.status_list.insert("end", f"[{s.status:>2}] {s.path}")
+        def apply(data):
+            branch, statuses = data
+            if branch:
+                self.branch_label.configure(text=f"Branch: {branch}")
+            self.status_list.delete(0, "end")
+            for s in statuses:
+                self.status_list.insert("end", f"[{s.status:>2}] {s.path}")
+
+        self._run_async(load, on_done=apply)
 
     def _on_select_file(self, event=None):
         sel = self.status_list.curselection()
@@ -85,37 +109,37 @@ class GitPanel(ttk.Frame):
             return
         line = self.status_list.get(sel[0])
         path = line.split("] ", 1)[-1]
-        diff = self._safe(self.git.diff, path) or ""
-        self.diff_text.delete("1.0", "end")
-        self.diff_text.insert("1.0", diff or "(no diff — possibly an untracked file)")
+        def apply(diff):
+            self.diff_text.delete("1.0", "end")
+            self.diff_text.insert("1.0", diff or "(no diff — possibly an untracked file)")
+        self._run_async(self.git.diff, path, on_done=apply)
 
     def _pull(self):
-        out = self._safe(self.git.pull)
-        if out is not None:
-            messagebox.showinfo("Git Pull", out or "Already up to date.")
-            self.refresh()
+        self.branch_label.configure(text="Git: pulling...")
+        self._run_async(
+            self.git.pull,
+            on_done=lambda out: (messagebox.showinfo("Git Pull", out or "Already up to date."), self.refresh()),
+        )
 
     def _push(self):
-        out = self._safe(self.git.push)
-        if out is not None:
-            messagebox.showinfo("Git Push", out or "Pushed.")
-            self.refresh()
+        self.branch_label.configure(text="Git: pushing...")
+        self._run_async(
+            self.git.push,
+            on_done=lambda out: (messagebox.showinfo("Git Push", out or "Pushed."), self.refresh()),
+        )
 
     def _commit(self):
         msg = simpledialog.askstring("Commit", "Commit message:")
         if not msg:
             return
-        self._safe(self.git.commit, msg, success_msg="Committed successfully.")
-        self.refresh()
+        self._run_async(self.git.commit, msg, success_msg="Committed successfully.", on_done=lambda _: self.refresh())
 
     def _stash(self):
         msg = simpledialog.askstring("Stash", "Stash message (optional):") or ""
-        self._safe(self.git.stash, msg, success_msg="Changes stashed.")
-        self.refresh()
+        self._run_async(self.git.stash, msg, success_msg="Changes stashed.", on_done=lambda _: self.refresh())
 
     def _stash_pop(self):
-        self._safe(self.git.stash_pop, success_msg="Stash popped.")
-        self.refresh()
+        self._run_async(self.git.stash_pop, success_msg="Stash popped.", on_done=lambda _: self.refresh())
 
     def _show_branches(self):
         branches = self._safe(self.git.branches) or []

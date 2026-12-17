@@ -10,6 +10,7 @@ from tkinter import ttk, filedialog, messagebox
 
 from core.toolchain_manager import ToolchainManager
 from core.diagnostics import DiagnosticsEngine
+from core.paths import set_idf_path
 from core.logging_util import get_logger
 
 log = get_logger("toolchain_panel")
@@ -31,7 +32,7 @@ class ToolchainPanel(ttk.Frame):
         top.grid(row=0, column=0, sticky="ew", padx=8, pady=8)
         ttk.Label(top, text="Toolchain & Environment", font=("Segoe UI", 11, "bold")).pack(side="left")
         ttk.Button(top, text="Refresh Checks", command=self.refresh_toolchain).pack(side="right", padx=4)
-        ttk.Button(top, text="Load ESP-IDF...", command=self._load_idf).pack(side="right", padx=4)
+        ttk.Button(top, text="Open ESP32 Toolchain...", command=self.open_existing_toolchain).pack(side="right", padx=4)
 
         self.tool_tree = ttk.Treeview(self, columns=("status", "version", "path"), show="headings", height=8)
         self.tool_tree.heading("status", text="Status")
@@ -51,6 +52,7 @@ class ToolchainPanel(ttk.Frame):
         diag_top.grid(row=0, column=0, sticky="ew")
         ttk.Label(diag_top, text="Diagnostics Mode", font=("Segoe UI", 11, "bold")).pack(side="left")
         ttk.Button(diag_top, text="Run Diagnostics", command=self.run_diagnostics).pack(side="right", padx=4)
+        ttk.Button(diag_top, text="Repair Selected", command=self._repair_selected).pack(side="right", padx=4)
 
         self.diag_tree = ttk.Treeview(diag_frame, columns=("result", "message"), show="headings", height=10)
         self.diag_tree.heading("result", text="Result")
@@ -61,9 +63,9 @@ class ToolchainPanel(ttk.Frame):
 
         self.diag_tree.tag_configure("pass", foreground="#4ec9b0")
         self.diag_tree.tag_configure("fail", foreground="#f14c4c")
+        self._diag_results = []
 
         self.refresh_toolchain()
-        self._auto_load_idf()
 
     def _auto_load_idf(self):
         """On startup, try to auto-load ESP-IDF from a common install path
@@ -92,16 +94,58 @@ class ToolchainPanel(ttk.Frame):
         self.tool_tree.tag_configure("pass", foreground="#4ec9b0")
         self.tool_tree.tag_configure("fail", foreground="#f14c4c")
 
+    def open_existing_toolchain(self):
+        """Open an existing ESP32 / ESP-IDF toolchain from discovered paths or browse."""
+        discovered = self.toolchain.discover_idf_installations()
+        win = tk.Toplevel(self)
+        win.title("Open Existing ESP32 Toolchain")
+        win.geometry("540x280")
+        win.transient(self.winfo_toplevel())
+
+        ttk.Label(
+            win,
+            text="Select a detected ESP-IDF installation (must contain export.sh) or browse:",
+            wraplength=500,
+        ).pack(anchor="w", padx=10, pady=(10, 6))
+
+        lb = tk.Listbox(win, bg="#1e1e1e", fg="#d4d4d4", selectbackground="#094771", height=7)
+        lb.pack(fill="both", expand=True, padx=10, pady=4)
+        for p in discovered:
+            lb.insert("end", p)
+        if discovered:
+            lb.selection_set(0)
+
+        btns = ttk.Frame(win)
+        btns.pack(fill="x", padx=10, pady=8)
+
+        def activate(path: str):
+            try:
+                self._apply_idf_env(path, silent=False)
+                set_idf_path(path)
+                self.refresh_toolchain()
+                win.destroy()
+            except Exception as e:
+                messagebox.showerror("Load Failed", str(e), parent=win)
+                log.error(f"IDF load failed: {e}")
+
+        def use_selected():
+            sel = lb.curselection()
+            if not sel:
+                messagebox.showwarning("Select Toolchain", "Select a toolchain or click Browse...", parent=win)
+                return
+            activate(lb.get(sel[0]))
+
+        def browse():
+            path = filedialog.askdirectory(title="Select ESP-IDF directory (containing export.sh)", parent=win)
+            if path:
+                activate(path)
+
+        ttk.Button(btns, text="Browse...", command=browse).pack(side="left")
+        ttk.Button(btns, text="Cancel", command=win.destroy).pack(side="right", padx=(4, 0))
+        ttk.Button(btns, text="Activate Selected", command=use_selected).pack(side="right")
+
     def _load_idf(self):
-        path = filedialog.askdirectory(title="Select ESP-IDF directory (IDF_PATH)")
-        if not path:
-            return
-        try:
-            self._apply_idf_env(path, silent=False)
-            self.refresh_toolchain()
-        except Exception as e:
-            messagebox.showerror("Load Failed", str(e))
-            log.error(f"IDF load failed: {e}")
+        self.open_existing_toolchain()
 
     def _apply_idf_env(self, path: str, silent: bool):
         """Load export.sh's environment and push it onto the build engine.
@@ -156,8 +200,30 @@ class ToolchainPanel(ttk.Frame):
 
     def run_diagnostics(self):
         self.diag_tree.delete(*self.diag_tree.get_children())
-        results = self.diagnostics.run_all()
-        for r in results:
+        self._diag_results = self.diagnostics.run_all()
+        for idx, r in enumerate(self._diag_results):
             tag = "pass" if r.passed else "fail"
             mark = "PASS" if r.passed else "FAIL"
-            self.diag_tree.insert("", "end", values=(mark, f"{r.check_name}: {r.message}"), tags=(tag,))
+            self.diag_tree.insert("", "end", iid=str(idx), values=(mark, f"{r.check_name}: {r.message}"), tags=(tag,))
+
+    def _repair_selected(self):
+        sel = self.diag_tree.selection()
+        if not sel:
+            messagebox.showinfo("Diagnostics", "Select a failed diagnostic check first.")
+            return
+        idx = int(sel[0])
+        if idx >= len(self._diag_results):
+            return
+        res = self._diag_results[idx]
+        if not res.repair_available or not res.repair_fn:
+            messagebox.showinfo("Diagnostics", "No automatic repair is available for this check.")
+            return
+        try:
+            msg = res.repair_fn()
+            if self.build_engine is not None:
+                self.build_engine.set_env_overrides(dict(os.environ))
+            self.refresh_toolchain()
+            self.run_diagnostics()
+            messagebox.showinfo("Repair Succeeded", msg)
+        except Exception as e:
+            messagebox.showerror("Repair Failed", str(e))

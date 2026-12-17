@@ -117,6 +117,7 @@ class EditorTab(ttk.Frame):
         self.text.bind("<KeyRelease>", self._on_key_release)
         self.text.bind("<MouseWheel>", lambda e: self._sync_linenumbers())
         self.text.bind("<<Modified>>", self._on_modified_flag)
+        self._hl_after_id = None
 
         if file_path and Path(file_path).exists():
             try:
@@ -134,8 +135,15 @@ class EditorTab(ttk.Frame):
         self.linenumbers.yview(*args)
 
     def _on_key_release(self, event=None):
+        if event and event.keysym in ("Shift_L", "Shift_R", "Control_L", "Control_R",
+                                      "Alt_L", "Alt_R", "Up", "Down", "Left", "Right",
+                                      "Home", "End", "Prior", "Next"):
+            self._sync_linenumbers()
+            return
         self._update_linenumbers()
-        self._highlight()
+        if self._hl_after_id is not None:
+            self.after_cancel(self._hl_after_id)
+        self._hl_after_id = self.after(120, self._highlight)
 
     def _on_modified_flag(self, event=None):
         if self.text.edit_modified():
@@ -290,18 +298,66 @@ class EditorPanel(ttk.Frame):
                 widget.destroy()
 
     def open_file(self, path: Path):
-        for tab in self._tabs:
-            if tab.file_path and Path(tab.file_path) == Path(path):
-                self.notebook_left.select(tab)
+        p = Path(path)
+        binary_exts = {".bin", ".mpy", ".pyc", ".o", ".elf", ".png", ".jpg", ".jpeg", ".bmp", ".wav", ".zip", ".pdf", ".docx", ".pptx", ".xopp"}
+        if p.suffix.lower() in binary_exts:
+            messagebox.showinfo("Binary File", f"Cannot open binary file in text editor:\n{p.name}")
+            return
+        try:
+            sample = p.read_bytes()[:1024]
+            if b"\x00" in sample:
+                messagebox.showinfo("Binary File", f"'{p.name}' appears to be a binary file.")
                 return
-        tab = EditorTab(self.notebook_left, file_path=path, on_modified=self._on_tab_modified)
-        self.notebook_left.add(tab, text=tab.display_name())
-        self.notebook_left.select(tab)
+        except OSError:
+            pass
+
+        for tab in self._tabs:
+            if tab.file_path and Path(tab.file_path) == p:
+                for nb in (self.notebook_left, self.notebook_right):
+                    if nb and str(tab) in nb.tabs():
+                        nb.select(tab)
+                        return
+        target_nb = self._active_notebook()
+        tab = EditorTab(target_nb, file_path=p, on_modified=self._on_tab_modified)
+        target_nb.add(tab, text=tab.display_name())
+        target_nb.select(tab)
         self._tabs.append(tab)
+
+    def has_unsaved_changes(self) -> bool:
+        return any(tab.is_dirty() for tab in self._tabs)
+
+    def handle_path_changed(self, old_path: Path, new_path: Path = None):
+        """Update or close tabs when a file is renamed or deleted in ProjectExplorer."""
+        old_p = Path(old_path)
+        for tab in list(self._tabs):
+            if not tab.file_path:
+                continue
+            tp = Path(tab.file_path)
+            if tp == old_p:
+                if new_path is not None:
+                    tab.file_path = Path(new_path)
+                    self._on_tab_modified(tab)
+                else:
+                    for nb in (self.notebook_left, self.notebook_right):
+                        if nb and str(tab) in nb.tabs():
+                            nb.forget(tab)
+                    self._tabs.remove(tab)
+                    tab.destroy()
 
     def new_file(self):
         tab = EditorTab(self.notebook_left, file_path=None, on_modified=self._on_tab_modified)
         self.notebook_left.add(tab, text="untitled")
+        self.notebook_left.select(tab)
+        self._tabs.append(tab)
+
+    def open_generated_code(self, title: str, content: str):
+        """Open generated code (e.g. from UI Studio) in a new editor tab."""
+        tab = EditorTab(self.notebook_left, file_path=None, on_modified=self._on_tab_modified)
+        tab.text.insert("1.0", content)
+        tab._update_linenumbers()
+        tab._highlight()
+        tab._dirty = True
+        self.notebook_left.add(tab, text=f"● {title}")
         self.notebook_left.select(tab)
         self._tabs.append(tab)
 
@@ -337,6 +393,17 @@ class EditorPanel(ttk.Frame):
             self.notebook_right.add(tab, text="untitled")
             self._tabs.append(tab)
         else:
+            for tab_id in list(self.notebook_right.tabs()):
+                widget = self.notebook_right.nametowidget(tab_id)
+                if isinstance(widget, EditorTab) and widget.is_dirty():
+                    name = widget.display_name().lstrip("● ")
+                    if not messagebox.askyesno("Unsaved Changes", f"'{name}' in split pane has unsaved changes. Close split?"):
+                        return
+            for tab_id in list(self.notebook_right.tabs()):
+                widget = self.notebook_right.nametowidget(tab_id)
+                if widget in self._tabs:
+                    self._tabs.remove(widget)
+                widget.destroy()
             self.paned.forget(self.notebook_right)
             self.notebook_right = None
 

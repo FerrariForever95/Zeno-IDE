@@ -19,11 +19,12 @@ IGNORED_DIRS = {".git", "__pycache__", "node_modules", ".config"}
 
 
 class ProjectExplorer(ttk.Frame):
-    def __init__(self, parent, repo_root: Path, workspace_manager, on_open_file):
+    def __init__(self, parent, repo_root: Path, workspace_manager, on_open_file, on_path_changed=None):
         super().__init__(parent)
         self.repo_root = Path(repo_root)
         self.workspace_manager = workspace_manager
         self.on_open_file = on_open_file
+        self.on_path_changed = on_path_changed
 
         self.rowconfigure(1, weight=1)
         self.columnconfigure(0, weight=1)
@@ -42,6 +43,7 @@ class ProjectExplorer(ttk.Frame):
         self.tree.tag_configure("excluded", foreground="#6a6a6a")
         self.tree.bind("<Double-1>", self._on_double_click)
         self.tree.bind("<Button-3>", self._on_right_click)
+        self.tree.bind("<<TreeviewOpen>>", self._on_expand)
 
         self._path_by_item = {}
         self.refresh()
@@ -76,8 +78,6 @@ class ProjectExplorer(ttk.Frame):
             self._path_by_item[item_id] = entry
             if entry.is_dir():
                 self.tree.insert(item_id, "end", text="")  # lazy-load placeholder
-
-        self.tree.bind("<<TreeviewOpen>>", self._on_expand)
 
     def _on_expand(self, event):
         item_id = self.tree.focus()
@@ -151,9 +151,12 @@ class ProjectExplorer(ttk.Frame):
     def _rename(self, path: Path):
         new_name = simpledialog.askstring("Rename", "New name:", initialvalue=path.name)
         if new_name and new_name != path.name:
+            new_path = path.parent / new_name
             try:
-                path.rename(path.parent / new_name)
+                path.rename(new_path)
                 log.info(f"Renamed {path} -> {new_name}")
+                if self.on_path_changed:
+                    self.on_path_changed(path, new_path)
                 self.refresh()
             except OSError as e:
                 messagebox.showerror("Error", str(e))
@@ -168,6 +171,8 @@ class ProjectExplorer(ttk.Frame):
             else:
                 path.unlink()
             log.info(f"Deleted {path}")
+            if self.on_path_changed:
+                self.on_path_changed(path, None)
             self.refresh()
         except OSError as e:
             messagebox.showerror("Error", str(e))

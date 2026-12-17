@@ -175,10 +175,11 @@ class ZenoIDE(tk.Tk):
         menubar.add_cascade(label="Build", menu=build_menu)
 
         view_menu = tk.Menu(menubar, tearoff=0)
-        view_menu.add_command(label="1. UI Studio", command=lambda: self.level_notebook.select(self.ui_studio_panel))
-        view_menu.add_command(label="2. Python Scripter", command=lambda: self.level_notebook.select(self.python_scripter_panel))
-        view_menu.add_command(label="3. OSBuilder", command=lambda: self.level_notebook.select(self.osbuilder_frame))
+        view_menu.add_command(label="1. UI Studio", accelerator="Ctrl+1", command=lambda: self.level_notebook.select(self.ui_studio_panel))
+        view_menu.add_command(label="2. Python Scripter", accelerator="Ctrl+2", command=lambda: self.level_notebook.select(self.python_scripter_panel))
+        view_menu.add_command(label="3. OSBuilder", accelerator="Ctrl+3", command=lambda: self.level_notebook.select(self.osbuilder_frame))
         view_menu.add_separator()
+        view_menu.add_command(label="Toggle OSBuilder Tools Panel", command=lambda: self._toggle_right_panel())
         view_menu.add_command(label="Split Editor (OSBuilder)", command=lambda: self.editor_panel.toggle_split())
         menubar.add_cascade(label="View", menu=view_menu)
 
@@ -235,15 +236,18 @@ class ZenoIDE(tk.Tk):
         ttk.Button(toolbar, text="Serial Monitor", command=self._focus_serial_tab).pack(side="left", padx=2)
         ttk.Button(toolbar, text="ESP32 Toolchain...", command=self._open_toolchain).pack(side="left", padx=2)
 
+        self._toggle_right_btn = ttk.Button(toolbar, text="Tools Panel ▸", command=self._toggle_right_panel)
+        self._toggle_right_btn.pack(side="right", padx=4)
+
         self._toolbar_board_lbl = ttk.Label(toolbar, text=f"Board: {self.layout.board}")
         self._toolbar_board_lbl.pack(side="right", padx=6)
 
-        main_paned = ttk.Panedwindow(self.osbuilder_frame, orient="horizontal")
-        main_paned.pack(fill="both", expand=True)
+        self._osbuilder_paned = ttk.Panedwindow(self.osbuilder_frame, orient="horizontal")
+        self._osbuilder_paned.pack(fill="both", expand=True)
 
         # Left: OSBuild Project Explorer
-        left_frame = ttk.Frame(main_paned, width=280)
-        main_paned.add(left_frame, weight=1)
+        left_frame = ttk.Frame(self._osbuilder_paned, width=280)
+        self._osbuilder_paned.add(left_frame, weight=1)
         self.project_explorer = ProjectExplorer(
             left_frame, self.layout.repo, self.workspace_manager, self._open_file_in_editor,
             on_path_changed=self._on_explorer_path_changed,
@@ -251,8 +255,8 @@ class ZenoIDE(tk.Tk):
         self.project_explorer.pack(fill="both", expand=True)
 
         # Center: OSBuild Code Editor + Console (vertical split)
-        center_paned = ttk.Panedwindow(main_paned, orient="vertical")
-        main_paned.add(center_paned, weight=4)
+        center_paned = ttk.Panedwindow(self._osbuilder_paned, orient="vertical")
+        self._osbuilder_paned.add(center_paned, weight=4)
 
         self.editor_panel = EditorPanel(center_paned)
         center_paned.add(self.editor_panel, weight=3)
@@ -260,11 +264,11 @@ class ZenoIDE(tk.Tk):
         self.console_panel = ConsolePanel(center_paned, cwd=str(self.layout.port_dir), firmware_manager=self.firmware_manager, layout=self.layout)
         center_paned.add(self.console_panel, weight=1)
 
-        # Right: Tabbed tool panels (Build Config, Git, Toolchain, Firmware, Plugins)
-        right_frame = ttk.Frame(main_paned, width=420)
-        main_paned.add(right_frame, weight=2)
+        # Right: Tabbed tool panels (hidden by default; opened on user request)
+        self._right_frame = ttk.Frame(self._osbuilder_paned, width=420)
+        self._right_panel_visible = False
 
-        self.right_notebook = ttk.Notebook(right_frame)
+        self.right_notebook = ttk.Notebook(self._right_frame)
         self.right_notebook.pack(fill="both", expand=True)
 
         self.config_panel = ConfigPanel(self.right_notebook, self.config_manager, self.layout)
@@ -307,6 +311,26 @@ class ZenoIDE(tk.Tk):
         self.bind("<Control-n>", lambda e: self._active_editor().new_file())
         self.bind("<F5>", lambda e: self._run_f5())
 
+        # Quick level switching: Ctrl+1/2/3 and Alt+1/2/3
+        self.bind_all("<Control-Key-1>", lambda e: self.level_notebook.select(self.ui_studio_panel))
+        self.bind_all("<Control-Key-2>", lambda e: self.level_notebook.select(self.python_scripter_panel))
+        self.bind_all("<Control-Key-3>", lambda e: self.level_notebook.select(self.osbuilder_frame))
+        self.bind_all("<Alt-Key-1>", lambda e: self.level_notebook.select(self.ui_studio_panel))
+        self.bind_all("<Alt-Key-2>", lambda e: self.level_notebook.select(self.python_scripter_panel))
+        self.bind_all("<Alt-Key-3>", lambda e: self.level_notebook.select(self.osbuilder_frame))
+
+    def _toggle_right_panel(self, show: bool = None):
+        if show is None:
+            show = not self._right_panel_visible
+        if show and not self._right_panel_visible:
+            self._osbuilder_paned.add(self._right_frame, weight=2)
+            self._right_panel_visible = True
+            self._toggle_right_btn.configure(text="Tools Panel ▾")
+        elif not show and self._right_panel_visible:
+            self._osbuilder_paned.forget(self._right_frame)
+            self._right_panel_visible = False
+            self._toggle_right_btn.configure(text="Tools Panel ▸")
+
     def _run_f5(self):
         if self.level_notebook.select() == str(self.python_scripter_panel):
             self.python_scripter_panel._run_active_on_device()
@@ -315,6 +339,7 @@ class ZenoIDE(tk.Tk):
 
     def _open_toolchain(self):
         self.level_notebook.select(self.osbuilder_frame)
+        self._toggle_right_panel(show=True)
         self.right_notebook.select(self.toolchain_panel)
         self.toolchain_panel.open_existing_toolchain()
 

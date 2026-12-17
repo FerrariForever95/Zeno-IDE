@@ -137,6 +137,7 @@ class UIStudioPanel(ttk.Frame):
         self._counter_by_type: dict[str, int] = {}
         self._undo_stack: list[list[dict]] = []
         self._redo_stack: list[list[dict]] = []
+        self._scale: float = 1.8
 
         # App metadata variables
         self.app_name_var = tk.StringVar(value="MyZenoApp")
@@ -238,17 +239,18 @@ class UIStudioPanel(ttk.Frame):
             fill="x", padx=6, pady=2
         )
 
-        # Center: 480x320 Canvas holder
-        center = ttk.Frame(self.design_tab)
-        center.grid(row=0, column=1, sticky="nsew", padx=4, pady=4)
-        center.rowconfigure(0, weight=1)
-        center.columnconfigure(0, weight=1)
+        # Center: Scalable 480x320 Canvas holder (>=75% of editor area)
+        self._canvas_holder = ttk.Frame(self.design_tab)
+        self._canvas_holder.grid(row=0, column=1, sticky="nsew", padx=4, pady=4)
+        self._canvas_holder.rowconfigure(0, weight=1)
+        self._canvas_holder.columnconfigure(0, weight=1)
 
         self.canvas = tk.Canvas(
-            center, width=SCREEN_W, height=SCREEN_H,
+            self._canvas_holder, width=int(SCREEN_W * self._scale), height=int(SCREEN_H * self._scale),
             bg="#000000", highlightthickness=1, highlightbackground="#464648",
         )
         self.canvas.place(relx=0.5, rely=0.5, anchor="center")
+        self._canvas_holder.bind("<Configure>", self._on_holder_resize)
 
         self.canvas.bind("<ButtonPress-1>", self._on_canvas_press)
         self.canvas.bind("<B1-Motion>", self._on_canvas_drag)
@@ -303,9 +305,9 @@ class UIStudioPanel(ttk.Frame):
         ttk.Label(insp, text="Color:").grid(row=r_col, column=0, sticky="w", padx=6, pady=3)
         col_row = ttk.Frame(insp)
         col_row.grid(row=r_col, column=1, sticky="ew", padx=6, pady=3)
-        ttk.Entry(col_row, textvariable=self._prop_vars["color"], width=9).pack(side="left", fill="x", expand=True)
+        ttk.Entry(col_row, textvariable=self._prop_vars["color"], width=7).pack(side="left", fill="x", expand=True)
         ttk.Button(col_row, text="Pick", width=4, command=self._pick_color).pack(side="left", padx=(2, 0))
-        ttk.Button(col_row, text="Theme", width=5, command=self._clear_color).pack(side="left", padx=(2, 0))
+        ttk.Button(col_row, text="Auto", width=4, command=self._clear_color).pack(side="left", padx=(2, 0))
 
         # Action row
         r_act = r_col + 1
@@ -368,9 +370,25 @@ class UIStudioPanel(ttk.Frame):
             return 320, 480
         return SCREEN_W, SCREEN_H
 
+    def _on_holder_resize(self, event=None):
+        if not event:
+            return
+        sw, sh = self._screen_dims()
+        avail_w = max(200, event.width - 16)
+        avail_h = max(160, event.height - 16)
+        new_scale = max(1.0, min(avail_w / sw, avail_h / sh))
+        if abs(new_scale - self._scale) > 0.03:
+            self._scale = new_scale
+            self.canvas.configure(width=int(sw * self._scale), height=int(sh * self._scale))
+            self._redraw_canvas()
+
     def _on_orientation_change(self):
         sw, sh = self._screen_dims()
-        self.canvas.configure(width=sw, height=sh)
+        w = self._canvas_holder.winfo_width()
+        h = self._canvas_holder.winfo_height()
+        if w > 100 and h > 100:
+            self._scale = max(1.0, min((w - 16) / sw, (h - 16) / sh))
+        self.canvas.configure(width=int(sw * self._scale), height=int(sh * self._scale))
         self._redraw_canvas()
 
     def _snapshot(self) -> list[dict]:
@@ -561,10 +579,14 @@ class UIStudioPanel(ttk.Frame):
             self.block_palette.refresh_blocks()
 
     # ── Canvas Rendering & Drag/Resize ────────────────────────────────────
+    def _s(self, val: float) -> float:
+        return val * self._scale
+
     def _redraw_canvas(self):
         c = self.canvas
         c.delete("all")
         sw, sh = self._screen_dims()
+        s = self._scale
         t = PREVIEW_THEMES.get(self.theme_var.get(), PREVIEW_THEMES["dark"])
         c.configure(bg=t["bg"])
 
@@ -572,20 +594,21 @@ class UIStudioPanel(ttk.Frame):
         if self.snap_grid_var.get():
             grid_col = "#1c1c1e" if self.theme_var.get() == "dark" else "#e2e2e7"
             for gx in range(GRID_SIZE, sw, GRID_SIZE):
-                c.create_line(gx, TASKBAR_H, gx, sh, fill=grid_col)
+                c.create_line(gx * s, TASKBAR_H * s, gx * s, sh * s, fill=grid_col)
             for gy in range(TASKBAR_H + GRID_SIZE, sh, GRID_SIZE):
-                c.create_line(0, gy, sw, gy, fill=grid_col)
+                c.create_line(0, gy * s, sw * s, gy * s, fill=grid_col)
 
         # UIWindow taskbar
-        c.create_rectangle(0, 0, sw, TASKBAR_H, fill=t["taskbar"], outline="")
+        c.create_rectangle(0, 0, sw * s, TASKBAR_H * s, fill=t["taskbar"], outline="")
         title = self.screen_title_var.get().strip() or self.app_name_var.get().strip() or "App"
-        c.create_text(sw // 2, TASKBAR_H // 2, text=title, fill=t["text"], font=("Consolas", 10, "bold"))
+        font_sz = max(9, int(9 * s))
+        c.create_text((sw * s) / 2, (TASKBAR_H * s) / 2, text=title, fill=t["text"], font=("Consolas", font_sz, "bold"))
         if self.exit_btn_var.get():
             sz = TASKBAR_H - 5
             ex = sw - sz - 2
             ey = (TASKBAR_H - sz) // 2
-            c.create_rectangle(ex, ey, ex + sz, ey + sz, fill=t["danger"], outline="")
-            c.create_text(ex + sz // 2, ey + sz // 2, text="X", fill="#ffffff", font=("Consolas", 10, "bold"))
+            c.create_rectangle(ex * s, ey * s, (ex + sz) * s, (ey + sz) * s, fill=t["danger"], outline="")
+            c.create_text((ex + sz / 2) * s, (ey + sz / 2) * s, text="X", fill="#ffffff", font=("Consolas", font_sz, "bold"))
 
         # Widgets
         for w in self.widgets:
@@ -593,63 +616,67 @@ class UIStudioPanel(ttk.Frame):
 
     def _draw_widget(self, w: StudioWidget, t: dict):
         c = self.canvas
-        x, y, ww, hh = w.x, w.y, w.w, w.h
+        s = self._scale
+        x, y, ww, hh = w.x * s, w.y * s, w.w * s, w.h * s
         col = w.color if _hex_to_rgb_tuple(w.color) else None
+        fs = max(8, int(8 * s))
 
         if w.type == "Button":
             fill = col or t["accent"]
             c.create_rectangle(x, y, x + ww, y + hh, fill=fill, outline=t["border"])
-            c.create_text(x + ww // 2, y + hh // 2, text=w.label, fill="#ffffff", font=("Consolas", 9, "bold"))
+            c.create_text(x + ww / 2, y + hh / 2, text=w.label, fill="#ffffff", font=("Consolas", fs, "bold"))
         elif w.type == "Label":
-            c.create_text(x + 2, y + hh // 2, text=w.label, fill=col or t["text"], anchor="w", font=("Consolas", 9))
+            c.create_text(x + 2 * s, y + hh / 2, text=w.label, fill=col or t["text"], anchor="w", font=("Consolas", fs))
         elif w.type == "Toggle":
             fill = col or t["surface_alt"]
             c.create_rectangle(x, y, x + ww, y + hh, fill=fill, outline=t["border"])
-            r = min(ww, hh) // 2 - 2
-            c.create_oval(x + 4, y + hh // 2 - r, x + 4 + 2 * r, y + hh // 2 + r, fill="#ffffff", outline="")
+            r = min(ww, hh) / 2 - 2 * s
+            c.create_oval(x + 4 * s, y + hh / 2 - r, x + 4 * s + 2 * r, y + hh / 2 + r, fill="#ffffff", outline="")
         elif w.type == "Checkbox":
-            bs = min(22, hh)
+            bs = min(22 * s, hh)
             c.create_rectangle(x, y, x + bs, y + bs, fill=t["surface"], outline=col or t["border"])
-            c.create_text(x + bs + 8, y + hh // 2, text=w.label, fill=t["text"], anchor="w", font=("Consolas", 9))
+            c.create_text(x + bs + 8 * s, y + hh / 2, text=w.label, fill=t["text"], anchor="w", font=("Consolas", fs))
         elif w.type == "Slider":
-            c.create_rectangle(x, y + hh // 3, x + ww, y + 2 * hh // 3, fill=t["surface_alt"], outline="")
-            c.create_rectangle(x, y + hh // 3, x + ww // 2, y + 2 * hh // 3, fill=col or t["accent"], outline="")
-            c.create_oval(x + ww // 2 - 8, y + hh // 2 - 8, x + ww // 2 + 8, y + hh // 2 + 8, fill="#ffffff", outline=t["border"])
+            c.create_rectangle(x, y + hh / 3, x + ww, y + 2 * hh / 3, fill=t["surface_alt"], outline="")
+            c.create_rectangle(x, y + hh / 3, x + ww / 2, y + 2 * hh / 3, fill=col or t["accent"], outline="")
+            kr = 8 * s
+            c.create_oval(x + ww / 2 - kr, y + hh / 2 - kr, x + ww / 2 + kr, y + hh / 2 + kr, fill="#ffffff", outline=t["border"])
         elif w.type == "ProgressBar":
             c.create_rectangle(x, y, x + ww, y + hh, fill=t["surface_alt"], outline=t["border"])
-            c.create_rectangle(x, y, x + int(ww * 0.6), y + hh, fill=col or t["success"], outline="")
-            c.create_text(x + ww // 2, y + hh // 2, text="60%", fill=t["text"], font=("Consolas", 8))
+            c.create_rectangle(x, y, x + ww * 0.6, y + hh, fill=col or t["success"], outline="")
+            c.create_text(x + ww / 2, y + hh / 2, text="60%", fill=t["text"], font=("Consolas", max(7, fs - 1)))
         elif w.type == "Card":
             c.create_rectangle(x, y, x + ww, y + hh, fill=col or t["surface"], outline=t["border"])
-            c.create_text(x + 8, y + 10, text=w.label or "Card", fill=t["text"], anchor="w", font=("Consolas", 9, "bold"))
-            c.create_line(x + 6, y + 22, x + ww - 6, y + 22, fill=t["border"])
+            c.create_text(x + 8 * s, y + 10 * s, text=w.label or "Card", fill=t["text"], anchor="w", font=("Consolas", fs, "bold"))
+            c.create_line(x + 6 * s, y + 22 * s, x + ww - 6 * s, y + 22 * s, fill=t["border"])
         elif w.type == "List":
             c.create_rectangle(x, y, x + ww, y + hh, fill=t["surface"], outline=t["border"])
             for i, item in enumerate(["Item 1", "Item 2", "Item 3"]):
-                iy = y + 6 + i * 24
-                if iy + 18 < y + hh:
-                    c.create_text(x + 8, iy + 8, text=item, fill=t["text"], anchor="w", font=("Consolas", 9))
+                iy = y + (6 + i * 24) * s
+                if iy + 18 * s < y + hh:
+                    c.create_text(x + 8 * s, iy + 8 * s, text=item, fill=t["text"], anchor="w", font=("Consolas", fs))
         elif w.type == "Dropdown":
             c.create_rectangle(x, y, x + ww, y + hh, fill=t["surface_alt"], outline=t["border"])
-            c.create_text(x + 10, y + hh // 2, text="Option 1", fill=t["text"], anchor="w", font=("Consolas", 9))
-            c.create_text(x + ww - 14, y + hh // 2, text="▼", fill=t["text"], font=("Consolas", 8))
+            c.create_text(x + 10 * s, y + hh / 2, text="Option 1", fill=t["text"], anchor="w", font=("Consolas", fs))
+            c.create_text(x + ww - 14 * s, y + hh / 2, text="▼", fill=t["text"], font=("Consolas", max(7, fs - 1)))
         elif w.type == "Tabs":
             c.create_rectangle(x, y, x + ww, y + hh, fill=t["surface"], outline=t["border"])
-            tw = ww // 3
-            c.create_rectangle(x + 2, y + 2, x + tw - 2, y + hh - 2, fill=col or t["accent"], outline="")
+            tw = ww / 3
+            c.create_rectangle(x + 2 * s, y + 2 * s, x + tw - 2 * s, y + hh - 2 * s, fill=col or t["accent"], outline="")
             for i, name in enumerate(["Tab 1", "Tab 2", "Tab 3"]):
-                c.create_text(x + i * tw + tw // 2, y + hh // 2, text=name,
-                              fill="#ffffff" if i == 0 else t["text_muted"], font=("Consolas", 8))
+                c.create_text(x + i * tw + tw / 2, y + hh / 2, text=name,
+                              fill="#ffffff" if i == 0 else t["text_muted"], font=("Consolas", max(7, fs - 1)))
         elif w.type == "Chart":
             c.create_rectangle(x, y, x + ww, y + hh, fill=t["surface"], outline=t["border"])
-            pts = [x + 6, y + hh - 16, x + ww // 3, y + hh // 2, x + 2 * ww // 3, y + hh // 3, x + ww - 6, y + 14]
-            c.create_line(*pts, fill=col or t["accent"], width=2)
+            pts = [x + 6 * s, y + hh - 16 * s, x + ww / 3, y + hh / 2, x + 2 * ww / 3, y + hh / 3, x + ww - 6 * s, y + 14 * s]
+            c.create_line(*pts, fill=col or t["accent"], width=max(2, int(2 * s)))
         elif w.type == "Divider":
-            c.create_line(x, y + hh // 2, x + ww, y + hh // 2, fill=col or t["border"], width=2)
+            c.create_line(x, y + hh / 2, x + ww, y + hh / 2, fill=col or t["border"], width=max(2, int(2 * s)))
 
         if w is self.selected:
-            c.create_rectangle(x - 1, y - 1, x + ww + 1, y + hh + 1, outline="#ffaa00", dash=(3, 2))
-            c.create_rectangle(x + ww - 6, y + hh - 6, x + ww + 2, y + hh + 2, fill="#ffaa00", outline="")
+            c.create_rectangle(x - 2, y - 2, x + ww + 2, y + hh + 2, outline="#ffaa00", dash=(3, 2))
+            hs = max(6, int(5 * s))
+            c.create_rectangle(x + ww - hs, y + hh - hs, x + ww + 2, y + hh + 2, fill="#ffaa00", outline="")
 
     def _hit_test(self, px: int, py: int) -> tuple[Optional[StudioWidget], str]:
         for w in reversed(self.widgets):
@@ -661,12 +688,14 @@ class UIStudioPanel(ttk.Frame):
 
     def _on_canvas_press(self, event):
         self.canvas.focus_set()
-        w, mode = self._hit_test(event.x, event.y)
+        lx = int(round(event.x / self._scale))
+        ly = int(round(event.y / self._scale))
+        w, mode = self._hit_test(lx, ly)
         self._select_widget(w)
         if w:
             self._drag_state = {
                 "widget": w, "mode": mode,
-                "start_x": event.x, "start_y": event.y,
+                "start_x": lx, "start_y": ly,
                 "orig_x": w.x, "orig_y": w.y,
                 "orig_w": w.w, "orig_h": w.h,
             }
@@ -679,8 +708,10 @@ class UIStudioPanel(ttk.Frame):
             return
         st = self._drag_state
         w = st["widget"]
-        dx = event.x - st["start_x"]
-        dy = event.y - st["start_y"]
+        lx = int(round(event.x / self._scale))
+        ly = int(round(event.y / self._scale))
+        dx = lx - st["start_x"]
+        dy = ly - st["start_y"]
         snap = GRID_SIZE if self.snap_grid_var.get() else 1
 
         if st["mode"] == "move":

@@ -645,6 +645,8 @@ class UIStudioPanel(ttk.Frame):
     def _clear_all(self):
         if self.widgets and not messagebox.askyesno("Clear UI Studio", "Remove all widgets on this screen?"):
             return
+        if self.widgets:
+            self._push_undo()
         self.widgets.clear()
         self.selected = None
         self._counter_by_type.clear()
@@ -1186,6 +1188,9 @@ class UIStudioPanel(ttk.Frame):
                     c_arg = f", color={ce}" if ce else ""
                     lines.append(f"    {vname} = gfx.UIChart(lcd, {w.x}, {w.y}, {w.w}, {w.h}, data=[20, 45, 30, 75, 60]{c_arg})")
                     lines.append(f"    scr.add({vname})")
+                elif w.type == "Divider":
+                    col = ce or 'gfx.theme("border")'
+                    lines.append(f"    # Divider '{w.name}' drawn via gfx.draw_hline({w.x}, {w.y + w.h // 2}, {w.w}, {col})")
             lines.append("    return scr")
             lines.append("")
 

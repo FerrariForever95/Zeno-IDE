@@ -135,7 +135,10 @@ class ConfigPanel(ttk.Frame):
 
         ttk.Label(form, text="sdkconfig overrides (key=value, one per line):").grid(
             row=6, column=0, columnspan=2, sticky="w", padx=4, pady=(12, 2))
-        self.sdkconfig_text = tk.Text(form, height=6, font=("Consolas", 10))
+        self.sdkconfig_text = tk.Text(
+            form, height=6, font=("Consolas", 10),
+            bg="#16181d", fg="#e6e9ef", insertbackground="#ffffff",
+        )
         self.sdkconfig_text.grid(row=7, column=0, columnspan=2, sticky="ew", padx=4)
         overrides = bc.get("sdkconfig_overrides", {})
         self.sdkconfig_text.insert("1.0", "\n".join(f"{k}={v}" for k, v in overrides.items()))

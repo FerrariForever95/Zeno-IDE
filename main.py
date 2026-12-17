@@ -286,7 +286,8 @@ class ZenoIDE(tk.Tk):
         self.editor_panel = EditorPanel(center_paned)
         center_paned.add(self.editor_panel, weight=3)
 
-        self.console_panel = ConsolePanel(center_paned, cwd=str(self.layout.port_dir), firmware_manager=self.firmware_manager, layout=self.layout)
+        console_cwd = str(self.layout.port_dir) if self.layout.port_dir.is_dir() else str(Path.home())
+        self.console_panel = ConsolePanel(center_paned, cwd=console_cwd, firmware_manager=self.firmware_manager, layout=self.layout)
         center_paned.add(self.console_panel, weight=1)
 
         # Right: Tabbed tool panels (hidden by default; opened on user request)

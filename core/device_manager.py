@@ -35,6 +35,7 @@ class MicroPythonDevice:
 
     def __init__(self):
         self._ser = None
+        self._rx_buf = bytearray()
         self.port: str = ""
         self.baud: int = 115200
 
@@ -42,18 +43,23 @@ class MicroPythonDevice:
         return self._ser is not None and getattr(self._ser, "is_open", False)
 
     def interrupt(self):
-        """Send KeyboardInterrupt (Ctrl+C) to stop any running script on the device."""
+        """Send KeyboardInterrupt (Ctrl+C) and exit raw REPL if active."""
         self._ensure_connected()
+        self._rx_buf.clear()
+        self._ser.reset_input_buffer()
+        self._ser.write(b"\x02")  # Ctrl-B: ensure not stuck in raw REPL
+        time.sleep(0.05)
         self._ser.write(b"\r\x03")
-        time.sleep(0.1)
+        time.sleep(0.12)
         self._ser.write(b"\x03")
-        time.sleep(0.15)
+        time.sleep(0.2)
         try:
             waiting = self._ser.in_waiting
             if waiting:
                 self._ser.read(waiting)
         except Exception:
             pass
+        self._rx_buf.clear()
 
     def connect(self, port: str, baud: int = 115200):
         try:
@@ -63,7 +69,17 @@ class MicroPythonDevice:
 
         self.disconnect()
         try:
-            self._ser = serial.Serial(port, baud, timeout=1.0, write_timeout=2.0)
+            ser = serial.Serial()
+            ser.port = port
+            ser.baudrate = baud
+            ser.timeout = 0.5
+            ser.write_timeout = 2.0
+            # Avoid unintended ESP32 auto-reset on DTR/RTS assertion when opening port
+            ser.dtr = False
+            ser.rts = False
+            ser.open()
+            self._ser = ser
+            self._rx_buf.clear()
             self.port = port
             self.baud = baud
             time.sleep(0.15)
@@ -81,6 +97,7 @@ class MicroPythonDevice:
             except Exception:
                 pass
             self._ser = None
+            self._rx_buf.clear()
             log.info("Disconnected from MicroPython device")
 
     def _ensure_connected(self):
@@ -88,30 +105,37 @@ class MicroPythonDevice:
             raise DeviceError("Not connected to any device")
 
     def _read_until(self, marker: bytes, timeout: float = 5.0) -> bytes:
+        """Read from serial preserving any bytes after `marker` in `self._rx_buf`."""
         deadline = time.time() + timeout
-        buf = bytearray()
-        while time.time() < deadline:
+        while True:
+            idx = self._rx_buf.find(marker)
+            if idx != -1:
+                end = idx + len(marker)
+                out = bytes(self._rx_buf[:end])
+                del self._rx_buf[:end]
+                return out
+            if time.time() >= deadline:
+                raise DeviceError(f"Timed out waiting for device response ({marker!r})")
             waiting = self._ser.in_waiting
             chunk = self._ser.read(waiting or 1)
             if chunk:
-                buf.extend(chunk)
-                if marker in buf:
-                    return bytes(buf)
-        raise DeviceError(f"Timed out waiting for device response ({marker!r})")
+                self._rx_buf.extend(chunk)
 
     def enter_raw_repl(self):
         self._ensure_connected()
         for attempt in range(3):
+            self._rx_buf.clear()
             self._ser.reset_input_buffer()
             # Interrupt any running loop (e.g. Graphics.py app)
             self._ser.write(b"\r\x03\x03")
-            time.sleep(0.15 + attempt * 0.1)
+            time.sleep(0.15 + attempt * 0.15)
             self._ser.reset_input_buffer()
+            self._rx_buf.clear()
             self._ser.write(b"\r\x01")  # Ctrl-A: enter raw REPL
             try:
-                data = self._read_until(b"raw REPL; CTRL-B to exit\r\n>", timeout=2.5)
-                if b"raw REPL" in data:
-                    return
+                self._read_until(b"raw REPL; CTRL-B to exit", timeout=2.5)
+                self._read_until(b">", timeout=1.5)
+                return
             except DeviceError:
                 if attempt == 2:
                     raise

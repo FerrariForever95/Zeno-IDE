@@ -191,6 +191,9 @@ class EditorTab(ttk.Frame):
         return Path(self.file_path).suffix.lower() or ".py"
 
     def _highlight(self):
+        self._hl_after_id = None
+        if not self.winfo_exists():
+            return
         highlight_text_widget(self.text, self._lang_key())
 
     def save(self, save_as: bool = False) -> bool:

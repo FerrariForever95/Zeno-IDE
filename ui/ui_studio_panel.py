@@ -190,7 +190,7 @@ class UIStudioPanel(ttk.Frame):
                         command=self._redraw_canvas).pack(side="left", padx=4)
 
         ttk.Button(bar, text="Save .py...", command=self._save_to_repo).pack(side="right", padx=2)
-        ttk.Button(bar, text="Open in Code Editor", command=self._send_to_editor).pack(side="right", padx=2)
+        ttk.Button(bar, text="Open in Python Scripter", command=self._send_to_editor).pack(side="right", padx=2)
         ttk.Button(bar, text="Load .zui", command=self._load_design).pack(side="right", padx=2)
         ttk.Button(bar, text="Save .zui", command=self._save_design).pack(side="right", padx=2)
         ttk.Button(bar, text="Clear All", command=self._clear_all).pack(side="right", padx=2)

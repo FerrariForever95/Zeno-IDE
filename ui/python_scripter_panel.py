@@ -1,0 +1,449 @@
+"""
+python_scripter_panel.py — Level 2: Python Scripter (Thonny-style MicroPython IDE).
+
+Provides:
+  * Serial connection to MicroPython / Zeno OS devices
+  * Recursive Device File Explorer with live search/filter
+  * Open device files directly in the integrated Python editor
+  * Save to device, Upload files from computer, Download file to computer
+  * "Download All from Device..." full-device backup to a local folder
+  * Run active script on device + interactive REPL console
+"""
+
+import threading
+import tkinter as tk
+from tkinter import ttk, filedialog, messagebox, simpledialog
+from pathlib import Path
+
+from core.device_manager import MicroPythonDevice, DeviceEntry, DeviceError
+from core.logging_util import get_logger
+from ui.editor import EditorPanel
+from ui.console_panel import ScrollingText, list_serial_ports
+
+log = get_logger("python_scripter")
+
+
+class PythonScripterPanel(ttk.Frame):
+    """Dedicated MicroPython scripting & device file-management workspace."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.device = MicroPythonDevice()
+        self._device_entries: list[DeviceEntry] = []
+        self._tree_paths: dict[str, DeviceEntry] = {}
+        self._remote_by_tab: dict[object, str] = {}
+        self._busy = False
+
+        self.rowconfigure(1, weight=1)
+        self.columnconfigure(0, weight=1)
+
+        self._build_toolbar()
+        self._build_body()
+
+    # ── Top Toolbar ───────────────────────────────────────────────────────
+    def _build_toolbar(self):
+        bar = ttk.Frame(self, padding=(6, 4))
+        bar.grid(row=0, column=0, sticky="ew")
+
+        ttk.Label(bar, text="Port:").pack(side="left")
+        self.port_var = tk.StringVar(value=list_serial_ports()[0])
+        self.port_combo = ttk.Combobox(
+            bar, textvariable=self.port_var, values=list_serial_ports(), width=15
+        )
+        self.port_combo.pack(side="left", padx=4)
+        ttk.Button(bar, text="⟳", width=3, command=self._refresh_ports).pack(side="left", padx=(0, 4))
+
+        ttk.Label(bar, text="Baud:").pack(side="left")
+        self.baud_var = tk.StringVar(value="115200")
+        ttk.Combobox(
+            bar, textvariable=self.baud_var,
+            values=["9600", "57600", "115200", "460800", "921600"],
+            width=8, state="readonly",
+        ).pack(side="left", padx=4)
+
+        self.connect_btn = ttk.Button(bar, text="Connect", command=self._toggle_connect)
+        self.connect_btn.pack(side="left", padx=4)
+
+        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=6)
+
+        ttk.Button(bar, text="Run on Device", command=self._run_active_on_device).pack(side="left", padx=2)
+        ttk.Button(bar, text="Soft Reset", command=self._soft_reset).pack(side="left", padx=2)
+
+        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=6)
+
+        ttk.Button(bar, text="New Script", command=lambda: self.editor.new_file()).pack(side="left", padx=2)
+        ttk.Button(bar, text="Open Local...", command=self._open_local_file).pack(side="left", padx=2)
+        ttk.Button(bar, text="Save Local", command=lambda: self.editor.save_active()).pack(side="left", padx=2)
+        ttk.Button(bar, text="Save to Device...", command=self._save_active_to_device).pack(side="left", padx=2)
+
+        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=6)
+
+        ttk.Button(bar, text="Upload Files...", command=self._upload_files).pack(side="left", padx=2)
+        ttk.Button(bar, text="Download All...", command=self._download_all_from_device).pack(side="left", padx=2)
+
+        self.status_lbl = ttk.Label(bar, text="Disconnected", foreground="#f14c4c")
+        self.status_lbl.pack(side="right", padx=6)
+
+    # ── Body: Device Explorer (Left) | Editor + REPL (Right) ──────────────
+    def _build_body(self):
+        paned = ttk.Panedwindow(self, orient="horizontal")
+        paned.grid(row=1, column=0, sticky="nsew")
+
+        # Left: Device Files + Search
+        left = ttk.Frame(paned, width=290)
+        paned.add(left, weight=1)
+        left.rowconfigure(2, weight=1)
+        left.columnconfigure(0, weight=1)
+
+        hdr = ttk.Frame(left)
+        hdr.grid(row=0, column=0, columnspan=2, sticky="ew", padx=6, pady=(6, 2))
+        ttk.Label(hdr, text="DEVICE FILES", font=("Segoe UI", 9, "bold")).pack(side="left")
+        ttk.Button(hdr, text="Refresh", command=self.refresh_device_files).pack(side="right", padx=2)
+        ttk.Button(hdr, text="Download", command=self._download_selected).pack(side="right", padx=2)
+
+        search_row = ttk.Frame(left)
+        search_row.grid(row=1, column=0, columnspan=2, sticky="ew", padx=6, pady=4)
+        search_row.columnconfigure(1, weight=1)
+        ttk.Label(search_row, text="Search:").grid(row=0, column=0, padx=(0, 4))
+        self.search_var = tk.StringVar()
+        self.search_var.trace_add("write", lambda *_: self._render_device_tree())
+        ttk.Entry(search_row, textvariable=self.search_var).grid(row=0, column=1, sticky="ew")
+
+        self.device_tree = ttk.Treeview(left, columns=("size",), show="tree headings")
+        self.device_tree.heading("#0", text="Path")
+        self.device_tree.heading("size", text="Size")
+        self.device_tree.column("#0", width=210)
+        self.device_tree.column("size", width=65, anchor="e")
+        self.device_tree.grid(row=2, column=0, sticky="nsew", padx=(6, 0), pady=(0, 6))
+
+        vsb = ttk.Scrollbar(left, orient="vertical", command=self.device_tree.yview)
+        vsb.grid(row=2, column=1, sticky="ns", pady=(0, 6))
+        self.device_tree.configure(yscrollcommand=vsb.set)
+
+        self.device_tree.bind("<Double-1>", self._on_device_double_click)
+        self.device_tree.bind("<Button-3>", self._on_device_right_click)
+
+        # Right: Editor + Device REPL/Output
+        right_paned = ttk.Panedwindow(paned, orient="vertical")
+        paned.add(right_paned, weight=4)
+
+        self.editor = EditorPanel(right_paned)
+        right_paned.add(self.editor, weight=3)
+
+        repl_frame = ttk.Frame(right_paned)
+        right_paned.add(repl_frame, weight=1)
+        repl_frame.rowconfigure(1, weight=1)
+        repl_frame.columnconfigure(0, weight=1)
+
+        repl_hdr = ttk.Frame(repl_frame)
+        repl_hdr.grid(row=0, column=0, columnspan=2, sticky="ew", padx=4, pady=2)
+        ttk.Label(repl_hdr, text="MICROPYTHON REPL / OUTPUT", font=("Segoe UI", 9, "bold")).pack(side="left")
+        ttk.Button(repl_hdr, text="Clear", command=lambda: self.console.clear()).pack(side="right")
+
+        self.console = ScrollingText(repl_frame)
+        self.console.grid(row=1, column=0, sticky="nsew", padx=(4, 0))
+        csb = ttk.Scrollbar(repl_frame, command=self.console.yview)
+        csb.grid(row=1, column=1, sticky="ns")
+        self.console.configure(yscrollcommand=csb.set)
+
+        repl_in = ttk.Frame(repl_frame)
+        repl_in.grid(row=2, column=0, columnspan=2, sticky="ew", padx=4, pady=4)
+        repl_in.columnconfigure(1, weight=1)
+        ttk.Label(repl_in, text=">>>", font=("Consolas", 10, "bold")).grid(row=0, column=0, padx=(0, 4))
+        self.repl_entry = ttk.Entry(repl_in, font=("Consolas", 10))
+        self.repl_entry.grid(row=0, column=1, sticky="ew", padx=(0, 4))
+        self.repl_entry.bind("<Return>", self._send_repl_line)
+        ttk.Button(repl_in, text="Exec", command=self._send_repl_line).grid(row=0, column=2)
+
+    # ── Public helper for UI Studio handoff ───────────────────────────────
+    def open_generated_code(self, title: str, code: str):
+        self.editor.open_generated_code(title, code)
+
+    # ── Serial Connection & Async Runner ──────────────────────────────────
+    def _refresh_ports(self):
+        ports = list_serial_ports()
+        self.port_combo["values"] = ports
+        if ports and self.port_var.get() not in ports:
+            self.port_var.set(ports[0])
+
+    def _toggle_connect(self):
+        if self.device.is_connected():
+            self.device.disconnect()
+            self.connect_btn.configure(text="Connect")
+            self.status_lbl.configure(text="Disconnected", foreground="#f14c4c")
+            self.console.append("[scripter] Disconnected.")
+            return
+
+        port = self.port_var.get().strip()
+        baud = int(self.baud_var.get() or 115200)
+        try:
+            self.device.connect(port, baud)
+            self.connect_btn.configure(text="Disconnect")
+            self.status_lbl.configure(text=f"Connected: {port}", foreground="#4ec9b0")
+            self.console.append(f"[scripter] Connected to {port} @ {baud}", "INFO")
+            self.refresh_device_files()
+        except DeviceError as e:
+            messagebox.showerror("Connection Failed", str(e))
+            self.console.append(f"[scripter] {e}", "ERROR")
+
+    def _run_device_task(self, label: str, fn, on_success=None):
+        if not self.device.is_connected():
+            messagebox.showwarning("Device", "Connect to a MicroPython device first.")
+            return
+        if self._busy:
+            messagebox.showinfo("Device", "Another device operation is in progress.")
+            return
+        self._busy = True
+        self.status_lbl.configure(text=f"Busy: {label}...", foreground="#e5c07b")
+
+        def worker():
+            try:
+                res = fn()
+                def done():
+                    self._busy = False
+                    if self.device.is_connected():
+                        self.status_lbl.configure(text=f"Connected: {self.device.port}", foreground="#4ec9b0")
+                    if on_success:
+                        on_success(res)
+                self.after(0, done)
+            except Exception as e:
+                err = str(e)
+                log.error(f"Device task '{label}' failed: {err}")
+                def fail():
+                    self._busy = False
+                    if self.device.is_connected():
+                        self.status_lbl.configure(text=f"Connected: {self.device.port}", foreground="#4ec9b0")
+                    self.console.append(f"[{label}] {err}", "ERROR")
+                    messagebox.showerror(label, err)
+                self.after(0, fail)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    # ── Device File Browsing & Search ─────────────────────────────────────
+    def refresh_device_files(self):
+        self._run_device_task(
+            "Listing device files",
+            lambda: self.device.walk_files("/"),
+            on_success=self._on_device_files_loaded,
+        )
+
+    def _on_device_files_loaded(self, entries: list[DeviceEntry]):
+        self._device_entries = entries
+        self._render_device_tree()
+
+    def _render_device_tree(self):
+        self.device_tree.delete(*self.device_tree.get_children())
+        self._tree_paths.clear()
+        query = self.search_var.get().strip().lower()
+
+        for entry in self._device_entries:
+            if query and query not in entry.path.lower():
+                continue
+            icon = "📁" if entry.is_dir else "📄"
+            sz = "" if entry.is_dir else f"{entry.size} B"
+            iid = self.device_tree.insert("", "end", text=f"{icon} {entry.path}", values=(sz,))
+            self._tree_paths[iid] = entry
+
+    def _selected_entry(self):
+        sel = self.device_tree.selection()
+        if not sel:
+            return None
+        return self._tree_paths.get(sel[0])
+
+    def _on_device_double_click(self, event=None):
+        entry = self._selected_entry()
+        if entry and not entry.is_dir:
+            self._open_device_file(entry.path)
+
+    def _on_device_right_click(self, event):
+        iid = self.device_tree.identify_row(event.y)
+        if iid:
+            self.device_tree.selection_set(iid)
+        entry = self._selected_entry()
+        menu = tk.Menu(self, tearoff=0)
+        if entry and not entry.is_dir:
+            menu.add_command(label="Open in Editor", command=lambda: self._open_device_file(entry.path))
+            menu.add_command(label="Download to Computer...", command=lambda: self._download_entry(entry))
+        if entry:
+            menu.add_command(label="Delete from Device", command=lambda: self._delete_device_entry(entry))
+            menu.add_separator()
+        target_dir = entry.path if (entry and entry.is_dir) else (entry.path.rsplit("/", 1)[0] or "/" if entry else "/")
+        menu.add_command(label=f"Upload Files to {target_dir}...", command=lambda: self._upload_files(target_dir))
+        menu.add_command(label="Download All from Device...", command=self._download_all_from_device)
+        menu.tk_popup(event.x_root, event.y_root)
+
+    # ── Open / Save / Upload / Download / Backup All ──────────────────────
+    def _open_local_file(self):
+        path = filedialog.askopenfilename(
+            parent=self,
+            title="Open Python Script",
+            filetypes=[("Python files", "*.py"), ("All files", "*.*")],
+        )
+        if path:
+            self.editor.open_file(Path(path))
+
+    def _open_device_file(self, remote_path: str):
+        def fetch():
+            data = self.device.read_file(remote_path)
+            return data.decode("utf-8", errors="replace")
+
+        def show(text: str):
+            name = remote_path.rsplit("/", 1)[-1] or remote_path
+            self.editor.open_generated_code(f"[dev] {name}", text)
+            tab = self.editor._get_active_tab()
+            if tab is not None:
+                tab._dirty = False
+                self.editor._on_tab_modified(tab)
+                self._remote_by_tab[tab] = remote_path
+            self.console.append(f"[scripter] Opened {remote_path} from device", "INFO")
+
+        self._run_device_task(f"Open {remote_path}", fetch, on_success=show)
+
+    def _save_active_to_device(self):
+        tab = self.editor._get_active_tab()
+        if not tab:
+            messagebox.showinfo("Save to Device", "No open script tab.")
+            return
+        default_remote = self._remote_by_tab.get(tab)
+        if not default_remote:
+            fname = Path(tab.file_path).name if tab.file_path else "main.py"
+            default_remote = f"/{fname}"
+        remote_path = simpledialog.askstring(
+            "Save to Device", "Target path on device:", initialvalue=default_remote, parent=self
+        )
+        if not remote_path:
+            return
+        if not remote_path.startswith("/"):
+            remote_path = "/" + remote_path
+        content = tab.text.get("1.0", "end-1c").encode("utf-8")
+
+        def upload():
+            self.device.write_file(remote_path, content)
+            return remote_path
+
+        def done(rp: str):
+            self._remote_by_tab[tab] = rp
+            tab._dirty = False
+            self.editor._on_tab_modified(tab)
+            self.console.append(f"[scripter] Saved to device: {rp}", "INFO")
+            self.refresh_device_files()
+
+        self._run_device_task(f"Save {remote_path}", upload, on_success=done)
+
+    def _upload_files(self, target_dir: str = None):
+        if target_dir is None:
+            target_dir = simpledialog.askstring(
+                "Upload to Device", "Target directory on device:", initialvalue="/", parent=self
+            )
+            if not target_dir:
+                return
+        if not target_dir.startswith("/"):
+            target_dir = "/" + target_dir
+
+        files = filedialog.askopenfilenames(parent=self, title="Select File(s) to Upload")
+        if not files:
+            return
+
+        def upload():
+            count = 0
+            for f in files:
+                p = Path(f)
+                remote = (target_dir.rstrip("/") + "/" + p.name) if target_dir != "/" else ("/" + p.name)
+                self.device.write_file(remote, p.read_bytes())
+                count += 1
+            return count
+
+        def done(count: int):
+            self.console.append(f"[scripter] Uploaded {count} file(s) to {target_dir}", "INFO")
+            self.refresh_device_files()
+
+        self._run_device_task("Uploading files", upload, on_success=done)
+
+    def _download_selected(self):
+        entry = self._selected_entry()
+        if not entry or entry.is_dir:
+            messagebox.showinfo("Download", "Select a file from the Device Files list.")
+            return
+        self._download_entry(entry)
+
+    def _download_entry(self, entry: DeviceEntry):
+        dest = filedialog.asksaveasfilename(
+            parent=self,
+            title=f"Save {entry.name} to Computer",
+            initialfile=entry.name,
+        )
+        if not dest:
+            return
+
+        def fetch():
+            data = self.device.read_file(entry.path)
+            Path(dest).write_bytes(data)
+            return len(data)
+
+        def done(nbytes: int):
+            self.console.append(f"[scripter] Downloaded {entry.path} ({nbytes} B) -> {dest}", "INFO")
+
+        self._run_device_task(f"Download {entry.name}", fetch, on_success=done)
+
+    def _download_all_from_device(self):
+        dest_dir = filedialog.askdirectory(parent=self, title="Select Folder to Save All Device Files")
+        if not dest_dir:
+            return
+
+        def progress(idx: int, total: int, rpath: str):
+            self.after(0, lambda: self.console.append(f"[backup {idx}/{total}] {rpath}"))
+
+        def backup():
+            return self.device.download_all(Path(dest_dir), root="/", on_progress=progress)
+
+        def done(count: int):
+            self.console.append(f"[scripter] Downloaded all {count} file(s) to {dest_dir}", "INFO")
+            messagebox.showinfo("Download Complete", f"Saved {count} file(s) from device to:\n{dest_dir}")
+
+        self._run_device_task("Download All", backup, on_success=done)
+
+    def _delete_device_entry(self, entry: DeviceEntry):
+        if not messagebox.askyesno("Delete from Device", f"Permanently delete '{entry.path}' from device?"):
+            return
+        self._run_device_task(
+            f"Delete {entry.path}",
+            lambda: self.device.delete_path(entry.path),
+            on_success=lambda _: (
+                self.console.append(f"[scripter] Deleted {entry.path}", "WARNING"),
+                self.refresh_device_files(),
+            ),
+        )
+
+    # ── Execution & REPL ──────────────────────────────────────────────────
+    def _run_active_on_device(self):
+        tab = self.editor._get_active_tab()
+        if not tab:
+            return
+        code = tab.text.get("1.0", "end-1c")
+        self.console.append("[scripter] Running script on device...", "INFO")
+        self._run_device_task(
+            "Run script",
+            lambda: self.device.exec_raw(code, timeout=30.0),
+            on_success=lambda out: self.console.append(out.rstrip() if out.strip() else "[scripter] Finished (no output)."),
+        )
+
+    def _send_repl_line(self, event=None):
+        line = self.repl_entry.get().strip()
+        if not line:
+            return
+        self.repl_entry.delete(0, "end")
+        self.console.append(f">>> {line}")
+        self._run_device_task(
+            "REPL",
+            lambda: self.device.exec_raw(line, timeout=10.0),
+            on_success=lambda out: self.console.append(out.rstrip()) if out.strip() else None,
+        )
+
+    def _soft_reset(self):
+        if not self.device.is_connected():
+            return
+        try:
+            self.device.soft_reset()
+            self.console.append("[scripter] Sent soft reset (Ctrl+D).", "INFO")
+        except Exception as e:
+            self.console.append(f"[scripter] Reset failed: {e}", "ERROR")

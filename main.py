@@ -31,6 +31,7 @@ from core.logging_util import get_logger
 from ui.project_explorer import ProjectExplorer
 from ui.editor import EditorPanel
 from ui.ui_studio_panel import UIStudioPanel
+from ui.python_scripter_panel import PythonScripterPanel
 from ui.config_panel import ConfigPanel
 from ui.console_panel import ConsolePanel
 from ui.git_panel import GitPanel
@@ -56,8 +57,6 @@ class ZenoIDE(tk.Tk):
 
         repo_root = get_repo_path()
         self.layout = RepoLayout(repo_root)
-        if not self.layout.is_valid():
-            self._prompt_for_repo()
 
         self.config_manager = ConfigManager(self.layout)
         active_board = self.config_manager.get_active_profile().board_config.get("target_board")
@@ -176,10 +175,11 @@ class ZenoIDE(tk.Tk):
         menubar.add_cascade(label="Build", menu=build_menu)
 
         view_menu = tk.Menu(menubar, tearoff=0)
-        view_menu.add_command(label="Code Editor", command=lambda: self.center_notebook.select(self.editor_panel))
-        view_menu.add_command(label="UI Studio", command=lambda: self.center_notebook.select(self.ui_studio_panel))
+        view_menu.add_command(label="1. UI Studio", command=lambda: self.level_notebook.select(self.ui_studio_panel))
+        view_menu.add_command(label="2. Python Scripter", command=lambda: self.level_notebook.select(self.python_scripter_panel))
+        view_menu.add_command(label="3. OSBuilder", command=lambda: self.level_notebook.select(self.osbuilder_frame))
         view_menu.add_separator()
-        view_menu.add_command(label="Split Editor", command=lambda: self.editor_panel.toggle_split())
+        view_menu.add_command(label="Split Editor (OSBuilder)", command=lambda: self.editor_panel.toggle_split())
         menubar.add_cascade(label="View", menu=view_menu)
 
         help_menu = tk.Menu(menubar, tearoff=0)
@@ -202,10 +202,30 @@ class ZenoIDE(tk.Tk):
             "Built with Python + Tkinter.",
         )
 
-    # ── Main layout ──────────────────────────────────────────────────────
+    # ── Main 3-Level Layout ──────────────────────────────────────────────
     def _build_layout(self):
-        # Quick-action toolbar
-        toolbar = ttk.Frame(self, padding=(6, 4))
+        self.level_notebook = ttk.Notebook(self)
+        self.level_notebook.pack(fill="both", expand=True)
+
+        # Level 1 (Default): UI Studio (clean, no OSBuild explorer / right panels)
+        self.ui_studio_panel = UIStudioPanel(
+            self.level_notebook,
+            repo_root=self.layout.repo,
+            on_send_to_editor=self._send_studio_code_to_scripter,
+            on_repo_changed=lambda: self.project_explorer.refresh() if hasattr(self, "project_explorer") else None,
+        )
+        self.level_notebook.add(self.ui_studio_panel, text="  1. UI Studio  ")
+
+        # Level 2: Python Scripter (Thonny-style MicroPython IDE)
+        self.python_scripter_panel = PythonScripterPanel(self.level_notebook)
+        self.level_notebook.add(self.python_scripter_panel, text="  2. Python Scripter  ")
+
+        # Level 3: OSBuilder (Original OSBuild firmware workspace)
+        self.osbuilder_frame = ttk.Frame(self.level_notebook)
+        self.level_notebook.add(self.osbuilder_frame, text="  3. OSBuilder  ")
+
+        # OSBuilder quick-action toolbar
+        toolbar = ttk.Frame(self.osbuilder_frame, padding=(6, 4))
         toolbar.pack(fill="x", side="top")
         ttk.Button(toolbar, text="Build", command=lambda: self._run_build(clean=False)).pack(side="left", padx=2)
         ttk.Button(toolbar, text="Clean Build", command=lambda: self._run_build(clean=True)).pack(side="left", padx=2)
@@ -214,16 +234,14 @@ class ZenoIDE(tk.Tk):
         ttk.Button(toolbar, text="Flash", command=self._focus_flash_tab).pack(side="left", padx=2)
         ttk.Button(toolbar, text="Serial Monitor", command=self._focus_serial_tab).pack(side="left", padx=2)
         ttk.Button(toolbar, text="ESP32 Toolchain...", command=self._open_toolchain).pack(side="left", padx=2)
-        ttk.Separator(toolbar, orient="vertical").pack(side="left", fill="y", padx=6)
-        ttk.Button(toolbar, text="UI Studio", command=lambda: self.center_notebook.select(self.ui_studio_panel)).pack(side="left", padx=2)
 
         self._toolbar_board_lbl = ttk.Label(toolbar, text=f"Board: {self.layout.board}")
         self._toolbar_board_lbl.pack(side="right", padx=6)
 
-        main_paned = ttk.Panedwindow(self, orient="horizontal")
+        main_paned = ttk.Panedwindow(self.osbuilder_frame, orient="horizontal")
         main_paned.pack(fill="both", expand=True)
 
-        # Left: Project Explorer
+        # Left: OSBuild Project Explorer
         left_frame = ttk.Frame(main_paned, width=280)
         main_paned.add(left_frame, weight=1)
         self.project_explorer = ProjectExplorer(
@@ -232,23 +250,12 @@ class ZenoIDE(tk.Tk):
         )
         self.project_explorer.pack(fill="both", expand=True)
 
-        # Center: Editor / UI Studio + Console (vertical split)
+        # Center: OSBuild Code Editor + Console (vertical split)
         center_paned = ttk.Panedwindow(main_paned, orient="vertical")
         main_paned.add(center_paned, weight=4)
 
-        self.center_notebook = ttk.Notebook(center_paned)
-        center_paned.add(self.center_notebook, weight=3)
-
-        self.editor_panel = EditorPanel(self.center_notebook)
-        self.center_notebook.add(self.editor_panel, text="Code Editor")
-
-        self.ui_studio_panel = UIStudioPanel(
-            self.center_notebook,
-            repo_root=self.layout.repo,
-            on_send_to_editor=self._send_studio_code_to_editor,
-            on_repo_changed=self.project_explorer.refresh,
-        )
-        self.center_notebook.add(self.ui_studio_panel, text="UI Studio")
+        self.editor_panel = EditorPanel(center_paned)
+        center_paned.add(self.editor_panel, weight=3)
 
         self.console_panel = ConsolePanel(center_paned, cwd=str(self.layout.port_dir), firmware_manager=self.firmware_manager, layout=self.layout)
         center_paned.add(self.console_panel, weight=1)
@@ -278,6 +285,9 @@ class ZenoIDE(tk.Tk):
 
         self._plugin_tab_holder = self.right_notebook
 
+        # Default to Level 1: UI Studio on startup
+        self.level_notebook.select(self.ui_studio_panel)
+
         # Status bar
         self.status_bar = ttk.Label(
             self, text=f"Repo: {self.layout.repo}   |   Board: {self.layout.board}",
@@ -285,24 +295,39 @@ class ZenoIDE(tk.Tk):
         )
         self.status_bar.pack(fill="x", side="bottom")
 
+    def _active_editor(self) -> EditorPanel:
+        if self.level_notebook.select() == str(self.python_scripter_panel):
+            return self.python_scripter_panel.editor
+        return self.editor_panel
+
     def _bind_shortcuts(self):
-        self.bind("<Control-s>", lambda e: self.editor_panel.save_active())
-        self.bind("<Control-S>", lambda e: self.editor_panel.save_active(save_as=True))
-        self.bind("<Control-f>", lambda e: self.editor_panel.open_find_replace())
-        self.bind("<Control-n>", lambda e: (self.center_notebook.select(self.editor_panel), self.editor_panel.new_file()))
-        self.bind("<F5>", lambda e: self._run_build(clean=False))
+        self.bind("<Control-s>", lambda e: self._active_editor().save_active())
+        self.bind("<Control-S>", lambda e: self._active_editor().save_active(save_as=True))
+        self.bind("<Control-f>", lambda e: self._active_editor().open_find_replace())
+        self.bind("<Control-n>", lambda e: self._active_editor().new_file())
+        self.bind("<F5>", lambda e: self._run_f5())
+
+    def _run_f5(self):
+        if self.level_notebook.select() == str(self.python_scripter_panel):
+            self.python_scripter_panel._run_active_on_device()
+        else:
+            self._run_build(clean=False)
 
     def _open_toolchain(self):
+        self.level_notebook.select(self.osbuilder_frame)
         self.right_notebook.select(self.toolchain_panel)
         self.toolchain_panel.open_existing_toolchain()
 
     def _focus_flash_tab(self):
+        self.level_notebook.select(self.osbuilder_frame)
         self.console_panel.nb.select(self.console_panel.flash_tab)
 
     def _focus_serial_tab(self):
+        self.level_notebook.select(self.osbuilder_frame)
         self.console_panel.nb.select(self.console_panel.serial_tab)
 
     def _flash_named_firmware(self, name: str):
+        self.level_notebook.select(self.osbuilder_frame)
         self.console_panel.flash_tab.select_firmware(name)
         self.console_panel.nb.select(self.console_panel.flash_tab)
 
@@ -311,11 +336,10 @@ class ZenoIDE(tk.Tk):
 
     def _open_file_in_editor(self, path: Path):
         self.editor_panel.open_file(path)
-        self.center_notebook.select(self.editor_panel)
 
-    def _send_studio_code_to_editor(self, title: str, code: str):
-        self.editor_panel.open_generated_code(title, code)
-        self.center_notebook.select(self.editor_panel)
+    def _send_studio_code_to_scripter(self, title: str, code: str):
+        self.python_scripter_panel.open_generated_code(title, code)
+        self.level_notebook.select(self.python_scripter_panel)
 
     # ── Plugins ──────────────────────────────────────────────────────────
     def _load_plugins(self):
@@ -389,9 +413,10 @@ class ZenoIDE(tk.Tk):
             if not messagebox.askyesno("Exit", "A build is running. Exit anyway?"):
                 return
             self.build_engine.cancel()
-        if self.editor_panel.has_unsaved_changes():
+        if self.editor_panel.has_unsaved_changes() or self.python_scripter_panel.editor.has_unsaved_changes():
             if not messagebox.askyesno("Unsaved Changes", "You have unsaved editor tabs. Exit anyway?"):
                 return
+        self.python_scripter_panel.device.disconnect()
         self.destroy()
 
 

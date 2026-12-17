@@ -90,6 +90,21 @@ class StudioWidget:
     extra: dict = field(default_factory=dict)
 
 
+@dataclass
+class StudioScreen:
+    """A single screen in the Zeno OS application."""
+    name: str
+    title: str = ""
+    theme: str = "dark"
+    screen_bg: str = ""
+    taskbar_bg: str = ""
+    title_fg: str = ""
+    taskbar_h: int = TASKBAR_H
+    orientation: str = "Landscape (480x320)"
+    exit_btn: bool = True
+    widgets: list[StudioWidget] = field(default_factory=list)
+
+
 def _hex_to_rgb_tuple(hex_color: str) -> Optional[tuple[int, int, int]]:
     if not hex_color or not hex_color.startswith("#") or len(hex_color) != 7:
         return None
@@ -132,19 +147,24 @@ class UIStudioPanel(ttk.Frame):
         self.on_send_to_editor = on_send_to_editor
         self.on_repo_changed = on_repo_changed
 
-        self.widgets: list[StudioWidget] = []
+        self.screens: dict[str, StudioScreen] = {
+            "Screen1": StudioScreen(name="Screen1", title="Screen 1"),
+        }
+        self.current_screen_name: str = "Screen1"
         self.selected: Optional[StudioWidget] = None
         self._drag_state: Optional[dict] = None
         self._counter_by_type: dict[str, int] = {}
         self._undo_stack: list[list[dict]] = []
         self._redo_stack: list[list[dict]] = []
+        self._tree_widget_map: dict[str, StudioWidget] = {}
         self._scale: float = 1.8
 
         # App metadata & screen/taskbar customization
         self.app_name_var = tk.StringVar(value="MyZenoApp")
         self.app_author_var = tk.StringVar(value="ZenoDev")
         self.app_version_var = tk.StringVar(value="1.0.0")
-        self.screen_title_var = tk.StringVar(value="My App")
+        self.screen_var = tk.StringVar(value="Screen1")
+        self.screen_title_var = tk.StringVar(value="Screen 1")
         self.theme_var = tk.StringVar(value="dark")
         self.screen_bg_var = tk.StringVar(value="")
         self.taskbar_bg_var = tk.StringVar(value="")
@@ -159,7 +179,16 @@ class UIStudioPanel(ttk.Frame):
 
         self._build_toolbar()
         self._build_notebook()
+        self._refresh_elements_tree()
         self._redraw_canvas()
+
+    @property
+    def widgets(self) -> list[StudioWidget]:
+        return self.screens[self.current_screen_name].widgets
+
+    @widgets.setter
+    def widgets(self, value: list[StudioWidget]):
+        self.screens[self.current_screen_name].widgets = value
 
     # ── Top Toolbar ───────────────────────────────────────────────────────
     def _build_toolbar(self):
@@ -167,17 +196,31 @@ class UIStudioPanel(ttk.Frame):
         bar.grid(row=0, column=0, sticky="ew", padx=6, pady=4)
 
         ttk.Label(bar, text="App:").pack(side="left", padx=(0, 2))
-        ttk.Entry(bar, textvariable=self.app_name_var, width=14).pack(side="left", padx=2)
+        ttk.Entry(bar, textvariable=self.app_name_var, width=12).pack(side="left", padx=2)
 
-        ttk.Label(bar, text="Title:").pack(side="left", padx=(6, 2))
-        e_title = ttk.Entry(bar, textvariable=self.screen_title_var, width=14)
+        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=6)
+
+        # Screen selector dropdown + New Screen + Delete Screen (the 3 screen controls)
+        self.screen_combo = ttk.Combobox(
+            bar, textvariable=self.screen_var,
+            values=list(self.screens.keys()), state="readonly", width=12,
+        )
+        self.screen_combo.pack(side="left", padx=2)
+        self.screen_combo.bind("<<ComboboxSelected>>", self._on_screen_selected)
+        ttk.Button(bar, text="New Screen", command=self._new_screen).pack(side="left", padx=2)
+        ttk.Button(bar, text="Delete Screen", command=self._delete_screen).pack(side="left", padx=2)
+
+        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=6)
+
+        ttk.Label(bar, text="Title:").pack(side="left", padx=(2, 2))
+        e_title = ttk.Entry(bar, textvariable=self.screen_title_var, width=12)
         e_title.pack(side="left", padx=2)
         self.screen_title_var.trace_add("write", lambda *_: self._redraw_canvas())
 
-        ttk.Label(bar, text="Theme:").pack(side="left", padx=(6, 2))
+        ttk.Label(bar, text="Theme:").pack(side="left", padx=(4, 2))
         theme_cb = ttk.Combobox(
             bar, textvariable=self.theme_var, values=["dark", "light"],
-            state="readonly", width=7,
+            state="readonly", width=6,
         )
         theme_cb.pack(side="left", padx=2)
         theme_cb.bind("<<ComboboxSelected>>", lambda *_: self._redraw_canvas())
@@ -185,15 +228,15 @@ class UIStudioPanel(ttk.Frame):
         orient_cb = ttk.Combobox(
             bar, textvariable=self.orientation_var,
             values=["Landscape (480x320)", "Portrait (320x480)"],
-            state="readonly", width=18,
+            state="readonly", width=17,
         )
         orient_cb.pack(side="left", padx=4)
         orient_cb.bind("<<ComboboxSelected>>", lambda *_: self._on_orientation_change())
 
         ttk.Checkbutton(bar, text="Exit X", variable=self.exit_btn_var,
-                        command=self._redraw_canvas).pack(side="left", padx=4)
+                        command=self._redraw_canvas).pack(side="left", padx=3)
         ttk.Checkbutton(bar, text="Snap 10px", variable=self.snap_grid_var,
-                        command=self._redraw_canvas).pack(side="left", padx=4)
+                        command=self._redraw_canvas).pack(side="left", padx=3)
 
         ttk.Button(bar, text="Save .py...", command=self._save_to_repo).pack(side="right", padx=2)
         ttk.Button(bar, text="Open in Python Scripter", command=self._send_to_editor).pack(side="right", padx=2)
@@ -273,9 +316,27 @@ class UIStudioPanel(ttk.Frame):
         self.canvas.bind("<Shift-Up>", lambda *_: self._nudge(0, -10))
         self.canvas.bind("<Shift-Down>", lambda *_: self._nudge(0, 10))
 
-        # Right: Clean 2-tab Inspector (Widget | Screen & Taskbar)
-        insp_nb = ttk.Notebook(self.design_tab)
-        insp_nb.grid(row=0, column=2, sticky="ns", padx=(2, 4), pady=4)
+        # Right: UI Elements Tree (top) + 2-tab Inspector (bottom)
+        right_side = ttk.Frame(self.design_tab)
+        right_side.grid(row=0, column=2, sticky="ns", padx=(2, 4), pady=4)
+        right_side.rowconfigure(0, weight=1)
+        right_side.rowconfigure(1, weight=1)
+        right_side.columnconfigure(0, weight=1)
+
+        tree_box = ttk.LabelFrame(right_side, text="UI Elements")
+        tree_box.grid(row=0, column=0, sticky="nsew", pady=(0, 4))
+        tree_box.rowconfigure(0, weight=1)
+        tree_box.columnconfigure(0, weight=1)
+
+        self.elements_tree = ttk.Treeview(tree_box, show="tree", height=9)
+        self.elements_tree.grid(row=0, column=0, sticky="nsew", padx=(4, 0), pady=4)
+        etsb = ttk.Scrollbar(tree_box, orient="vertical", command=self.elements_tree.yview)
+        etsb.grid(row=0, column=1, sticky="ns", pady=4)
+        self.elements_tree.configure(yscrollcommand=etsb.set)
+        self.elements_tree.bind("<<TreeviewSelect>>", self._on_tree_select)
+
+        insp_nb = ttk.Notebook(right_side)
+        insp_nb.grid(row=1, column=0, sticky="nsew")
 
         insp = ttk.Frame(insp_nb, padding=4)
         screen_tab = ttk.Frame(insp_nb, padding=4)
@@ -570,23 +631,188 @@ class UIStudioPanel(ttk.Frame):
             self.widgets.remove(self.selected)
         self.selected = self.widgets[-1] if self.widgets else None
         self._populate_inspector()
+        self._refresh_elements_tree()
         self._sync_blocks_palette()
         self._redraw_canvas()
 
     def _clear_all(self):
-        if self.widgets and not messagebox.askyesno("Clear UI Studio", "Remove all widgets and blocks?"):
+        if self.widgets and not messagebox.askyesno("Clear UI Studio", "Remove all widgets on this screen?"):
             return
         self.widgets.clear()
         self.selected = None
         self._counter_by_type.clear()
         self.block_workspace.clear()
         self._populate_inspector()
+        self._refresh_elements_tree()
         self._redraw_canvas()
         self._refresh_code_preview()
+
+    # ── Screen Management & Startup Greeting ──────────────────────────────
+    def show_startup_dialog(self):
+        """Greet the user on IDE launch to name the app and start with Screen1."""
+        win = tk.Toplevel(self)
+        win.title("Welcome to Zeno UI Studio")
+        win.geometry("400x210")
+        win.resizable(False, False)
+        win.transient(self.winfo_toplevel())
+        win.grab_set()
+
+        frm = ttk.Frame(win, padding=14)
+        frm.pack(fill="both", expand=True)
+        frm.columnconfigure(1, weight=1)
+
+        ttk.Label(
+            frm,
+            text="Start by opening a new screen for your Zeno OS app:",
+            font=("Segoe UI", 10, "bold"),
+            wraplength=360,
+        ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 12))
+
+        app_var = tk.StringVar(value=self.app_name_var.get() or "MyZenoApp")
+        scr_var = tk.StringVar(value="Screen1")
+
+        ttk.Label(frm, text="Application Name:").grid(row=1, column=0, sticky="w", pady=5)
+        app_ent = ttk.Entry(frm, textvariable=app_var, width=26)
+        app_ent.grid(row=1, column=1, sticky="ew", padx=(8, 0), pady=5)
+        app_ent.focus_set()
+        app_ent.select_range(0, "end")
+
+        ttk.Label(frm, text="Main Screen:").grid(row=2, column=0, sticky="w", pady=5)
+        ttk.Entry(frm, textvariable=scr_var, width=26).grid(row=2, column=1, sticky="ew", padx=(8, 0), pady=5)
+
+        def start():
+            app_name = _safe_ident(app_var.get(), "MyZenoApp")
+            scr_name = _safe_ident(scr_var.get(), "Screen1")
+            self.app_name_var.set(app_name)
+            if scr_name != self.current_screen_name:
+                old = self.screens.pop(self.current_screen_name)
+                old.name = scr_name
+                old.title = scr_name
+                self.screens[scr_name] = old
+                self.current_screen_name = scr_name
+                self.screen_combo["values"] = list(self.screens.keys())
+                self.screen_var.set(scr_name)
+                self.screen_title_var.set(scr_name)
+            self._refresh_elements_tree()
+            self._redraw_canvas()
+            win.destroy()
+
+        app_ent.bind("<Return>", lambda *_: start())
+
+        btns = ttk.Frame(frm)
+        btns.grid(row=3, column=0, columnspan=2, sticky="e", pady=(14, 0))
+        ttk.Button(btns, text="Skip", command=win.destroy).pack(side="right", padx=(6, 0))
+        ttk.Button(btns, text="Open Screen", command=start).pack(side="right")
+
+    def _save_current_screen_meta(self):
+        scr = self.screens[self.current_screen_name]
+        scr.title = self.screen_title_var.get()
+        scr.theme = self.theme_var.get()
+        scr.screen_bg = self.screen_bg_var.get()
+        scr.taskbar_bg = self.taskbar_bg_var.get()
+        scr.title_fg = self.title_fg_var.get()
+        scr.taskbar_h = self._taskbar_height()
+        scr.orientation = self.orientation_var.get()
+        scr.exit_btn = self.exit_btn_var.get()
+
+    def _load_screen_meta(self, scr: StudioScreen):
+        self.screen_title_var.set(scr.title or scr.name)
+        self.theme_var.set(scr.theme)
+        self.screen_bg_var.set(scr.screen_bg)
+        self.taskbar_bg_var.set(scr.taskbar_bg)
+        self.title_fg_var.set(scr.title_fg)
+        self.taskbar_h_var.set(str(scr.taskbar_h))
+        self.orientation_var.set(scr.orientation)
+        self.exit_btn_var.set(scr.exit_btn)
+
+    def _on_screen_selected(self, event=None):
+        target = self.screen_var.get()
+        if target in self.screens and target != self.current_screen_name:
+            self._switch_screen(target)
+
+    def _switch_screen(self, name: str):
+        self._save_current_screen_meta()
+        self.current_screen_name = name
+        self.screen_var.set(name)
+        self._load_screen_meta(self.screens[name])
+        self.selected = None
+        self._undo_stack.clear()
+        self._redo_stack.clear()
+        self._populate_inspector()
+        self._refresh_elements_tree()
+        self._sync_blocks_palette()
+        self._on_orientation_change()
+
+    def _new_screen(self):
+        from tkinter import simpledialog
+        n = len(self.screens) + 1
+        default_name = f"Screen{n}"
+        while default_name in self.screens:
+            n += 1
+            default_name = f"Screen{n}"
+        name = simpledialog.askstring("New Screen", "Screen name:", initialvalue=default_name, parent=self)
+        if not name:
+            return
+        name = _safe_ident(name, default_name)
+        if name in self.screens:
+            messagebox.showwarning("New Screen", f"Screen '{name}' already exists.")
+            return
+        self.screens[name] = StudioScreen(name=name, title=name)
+        self.screen_combo["values"] = list(self.screens.keys())
+        self._switch_screen(name)
+
+    def _delete_screen(self):
+        if len(self.screens) <= 1:
+            messagebox.showinfo("Delete Screen", "At least one main screen must remain.")
+            return
+        name = self.current_screen_name
+        if not messagebox.askyesno("Delete Screen", f"Delete screen '{name}' and all its components?"):
+            return
+        del self.screens[name]
+        self.screen_combo["values"] = list(self.screens.keys())
+        next_name = next(iter(self.screens))
+        self.current_screen_name = next_name
+        self.screen_var.set(next_name)
+        self._load_screen_meta(self.screens[next_name])
+        self.selected = None
+        self._populate_inspector()
+        self._refresh_elements_tree()
+        self._sync_blocks_palette()
+        self._on_orientation_change()
+
+    # ── UI Elements Tree ──────────────────────────────────────────────────
+    def _refresh_elements_tree(self):
+        if not hasattr(self, "elements_tree"):
+            return
+        self.elements_tree.delete(*self.elements_tree.get_children())
+        self._tree_widget_map.clear()
+        root_id = self.elements_tree.insert("", "end", text=f"📱 {self.current_screen_name}", open=True)
+        selected_iid = None
+        for w in self.widgets:
+            iid = self.elements_tree.insert(
+                root_id, "end",
+                text=f"[{w.type}] {w.name} ({w.x},{w.y})",
+            )
+            self._tree_widget_map[iid] = w
+            if w is self.selected:
+                selected_iid = iid
+        if selected_iid:
+            self.elements_tree.selection_set(selected_iid)
+
+    def _on_tree_select(self, event=None):
+        sel = self.elements_tree.selection()
+        if not sel:
+            return
+        w = self._tree_widget_map.get(sel[0])
+        if w is not None and w is not self.selected:
+            self.selected = w
+            self._populate_inspector()
+            self._redraw_canvas()
 
     def _select_widget(self, w: Optional[StudioWidget]):
         self.selected = w
         self._populate_inspector()
+        self._refresh_elements_tree()
 
     def _populate_inspector(self):
         w = self.selected
@@ -799,15 +1025,17 @@ class UIStudioPanel(ttk.Frame):
         self._redraw_canvas()
 
     def _on_canvas_release(self, event):
+        if self._drag_state is not None:
+            self._refresh_elements_tree()
         self._drag_state = None
 
-    # ── Code Generation (Graphics.py API) ─────────────────────────────────
+    # ── Code Generation (Graphics.py Multi-Screen API) ────────────────────
     def generate_code(self) -> str:
+        self._save_current_screen_meta()
         app_name = self.app_name_var.get().strip() or "MyZenoApp"
         author = self.app_author_var.get().strip() or "ZenoDev"
         version = self.app_version_var.get().strip() or "1.0.0"
-        title = self.screen_title_var.get().strip() or app_name
-        mode = self.theme_var.get()
+        first_screen = next(iter(self.screens))
 
         lines = [
             "# Auto-generated by Zeno OS IDE — UI Studio",
@@ -833,145 +1061,140 @@ class UIStudioPanel(ttk.Frame):
             f"APP_AUTHOR  = {author!r}",
             f"APP_VERSION = {version!r}",
             "",
-            "screen = None",
+            "running = True",
+            "screens = {}",
+            "active_screen = None",
             "",
             "",
-            "def on_exit():",
-            "    if screen is not None:",
-            "        for w in screen.widgets:",
-            "            try:",
-            "                w.destroy()",
-            "            except Exception:",
-            "                pass",
-            "        if screen.exit_btn is not None:",
-            "            try:",
-            "                screen.exit_btn.destroy()",
-            "            except Exception:",
-            "                pass",
-            "        screen.close(animate=False)",
-            '    if "APP_EXIT" in globals():',
-            "        raise APP_EXIT",
-            "    raise SystemExit(0)",
+            "def close():",
+            "    global running",
+            "    running = False",
+            "",
+            "",
+            "def switch_screen(name):",
+            "    global active_screen",
+            "    if name in screens:",
+            "        active_screen = screens[name]",
+            "        active_screen.start(animate=False)",
             "",
         ]
 
-        # Include ZenBlocks AST-generated logic if any blocks exist
         block_code = CodeGenerator.generate(self.block_workspace.graph).strip()
         if block_code:
             lines.append("# --- ZenBlocks Logic ---")
             lines.append(block_code)
             lines.append("")
 
-        # Generate widget callbacks
-        handlers = {}
-        for w in self.widgets:
-            if w.action_type == "None":
-                continue
-            fn_name = f"on_{_safe_ident(w.name)}"
-            handlers[w.name] = fn_name
-            arg_sig = "*args" if w.type in ("Toggle", "Checkbox", "Slider", "List", "Dropdown", "Tabs") else ""
-            lines.append(f"def {fn_name}({arg_sig}):")
-            if w.action_type == "Print":
-                msg = w.action_arg or f"{w.name} triggered"
-                lines.append(f"    print({msg!r})")
-            elif w.action_type == "Callback" and w.action_arg.strip():
-                lines.append(f"    {w.action_arg.strip()}")
-            else:
-                lines.append("    pass")
+        # Generate callbacks across all screens
+        handlers: dict[tuple[str, str], str] = {}
+        for sname, scr in self.screens.items():
+            for w in scr.widgets:
+                if w.action_type == "None":
+                    continue
+                fn_name = f"on_{_safe_ident(sname)}_{_safe_ident(w.name)}"
+                handlers[(sname, w.name)] = fn_name
+                arg_sig = "*args" if w.type in ("Toggle", "Checkbox", "Slider", "List", "Dropdown", "Tabs") else ""
+                lines.append(f"def {fn_name}({arg_sig}):")
+                if w.action_type == "Print":
+                    msg = w.action_arg or f"{sname}.{w.name} triggered"
+                    lines.append(f"    print({msg!r})")
+                elif w.action_type == "Callback" and w.action_arg.strip():
+                    lines.append(f"    {w.action_arg.strip()}")
+                else:
+                    lines.append("    pass")
+                lines.append("")
+
+        # Build each screen
+        for sname, scr in self.screens.items():
+            fn_build = f"build_{_safe_ident(sname)}"
+            title = scr.title or sname
+            lines.append(f"def {fn_build}():")
+            lines.append(f"    gfx.set_mode({scr.theme!r}, redraw=False, persist=False)")
+            if "Portrait" in scr.orientation:
+                lines.append("    gfx.set_rotation(0, redraw=False)")
+            win_args = [
+                "        lcd,",
+                f"        title={title!r},",
+                "        on_exit=close,",
+            ]
+            bg_expr = _color_expr(scr.screen_bg.strip())
+            win_args.append(f"        background={bg_expr or 'gfx.BLACK'},")
+            tb_expr = _color_expr(scr.taskbar_bg.strip())
+            if tb_expr:
+                win_args.append(f"        taskbar_color={tb_expr},")
+            tt_expr = _color_expr(scr.title_fg.strip())
+            if tt_expr:
+                win_args.append(f"        title_color={tt_expr},")
+            if scr.taskbar_h != TASKBAR_H:
+                win_args.append(f"        taskbar_height={scr.taskbar_h},")
+            win_args.append(f"        exit_button={scr.exit_btn},")
+
+            lines.append("    scr = gfx.UIWindow(")
+            lines.extend(win_args)
+            lines.append("    )")
+
+            for w in scr.widgets:
+                vname = _safe_ident(w.name)
+                ce = _color_expr(w.color)
+                h = handlers.get((sname, w.name), "None")
+
+                if w.type == "Button":
+                    c_arg = f", color={ce}" if ce else ""
+                    lines.append(f"    {vname} = gfx.UIButton(lcd, {w.x}, {w.y}, {w.w}, {w.h}, {w.label!r}, action={h}{c_arg})")
+                    lines.append(f"    scr.add({vname})")
+                elif w.type == "Label":
+                    c_arg = f", color={ce}" if ce else ""
+                    lines.append(f"    {vname} = gfx.UILabel(lcd, {w.x}, {w.y}, {w.label!r}{c_arg})")
+                    lines.append(f"    scr.add({vname})")
+                elif w.type == "Toggle":
+                    c_arg = f", on_color={ce}" if ce else ""
+                    lines.append(f"    {vname} = gfx.UIToggle(lcd, {w.x}, {w.y}, {w.w}, {w.h}, onchange={h}{c_arg})")
+                    lines.append(f"    scr.add({vname})")
+                elif w.type == "Checkbox":
+                    c_arg = f", color={ce}" if ce else ""
+                    lines.append(f"    {vname} = gfx.UICheckbox(lcd, {w.x}, {w.y}, {w.label!r}, onchange={h}{c_arg})")
+                    lines.append(f"    scr.add({vname})")
+                elif w.type == "Slider":
+                    c_arg = f", color={ce}" if ce else ""
+                    lines.append(f"    {vname} = gfx.UISlider(lcd, {w.x}, {w.y}, {w.w}, {w.h}, onchange={h}{c_arg})")
+                    lines.append(f"    scr.add({vname})")
+                elif w.type == "ProgressBar":
+                    c_arg = f", color={ce}" if ce else ""
+                    lines.append(f"    {vname} = gfx.UIProgressBar(lcd, {w.x}, {w.y}, {w.w}, {w.h}, value=60, show_percent=True{c_arg})")
+                    lines.append(f"    scr.add({vname})")
+                elif w.type == "Card":
+                    c_arg = f", bg={ce}" if ce else ""
+                    lines.append(f"    {vname} = gfx.UICard(lcd, {w.x}, {w.y}, {w.w}, {w.h}, title={w.label!r}{c_arg})")
+                    lines.append(f"    scr.add({vname})")
+                elif w.type == "List":
+                    lines.append(f"    {vname} = gfx.UIList(lcd, {w.x}, {w.y}, {w.w}, {w.h}, items=['Item 1', 'Item 2', 'Item 3'], onselect={h})")
+                    lines.append(f"    scr.add({vname})")
+                elif w.type == "Dropdown":
+                    lines.append(f"    {vname} = gfx.UIDropdown(lcd, {w.x}, {w.y}, {w.w}, {w.h}, options=['Option 1', 'Option 2', 'Option 3'], onchange={h})")
+                    lines.append(f"    scr.add({vname})")
+                elif w.type == "Tabs":
+                    lines.append(f"    {vname} = gfx.UITabs(lcd, {w.x}, {w.y}, {w.w}, {w.h}, tabs=['Tab 1', 'Tab 2', 'Tab 3'], onchange={h})")
+                    lines.append(f"    scr.add({vname})")
+                elif w.type == "Chart":
+                    c_arg = f", color={ce}" if ce else ""
+                    lines.append(f"    {vname} = gfx.UIChart(lcd, {w.x}, {w.y}, {w.w}, {w.h}, data=[20, 45, 30, 75, 60]{c_arg})")
+                    lines.append(f"    scr.add({vname})")
+            lines.append("    return scr")
             lines.append("")
 
+        lines.append("def main():")
+        lines.append("    global active_screen")
+        for sname in self.screens:
+            lines.append(f"    screens[{sname!r}] = build_{_safe_ident(sname)}()")
         lines.extend([
-            "def main():",
-            "    global screen",
-            f"    gfx.set_mode({mode!r}, redraw=False, persist=False)",
-        ])
-        if "Portrait" in self.orientation_var.get():
-            lines.append("    gfx.set_rotation(0, redraw=False)")
-        win_args = [
-            "        lcd,",
-            f"        title={title!r},",
-            "        on_exit=on_exit,",
-        ]
-        bg_expr = _color_expr(self.screen_bg_var.get().strip())
-        if bg_expr:
-            win_args.append(f"        background={bg_expr},")
-        tb_expr = _color_expr(self.taskbar_bg_var.get().strip())
-        if tb_expr:
-            win_args.append(f"        taskbar_color={tb_expr},")
-        tt_expr = _color_expr(self.title_fg_var.get().strip())
-        if tt_expr:
-            win_args.append(f"        title_color={tt_expr},")
-        tb_h = self._taskbar_height()
-        if tb_h != TASKBAR_H:
-            win_args.append(f"        taskbar_height={tb_h},")
-        win_args.append(f"        exit_button={self.exit_btn_var.get()},")
-
-        lines.extend([
-            "    screen = gfx.UIWindow(",
-            *win_args,
-            "    )",
+            f"    active_screen = screens[{first_screen!r}]",
+            "    active_screen.start(animate=False)",
             "",
-        ])
-
-        dividers = []
-        for w in self.widgets:
-            vname = _safe_ident(w.name)
-            ce = _color_expr(w.color)
-            h = handlers.get(w.name, "None")
-
-            if w.type == "Button":
-                c_arg = f", color={ce}" if ce else ""
-                lines.append(f"    {vname} = gfx.UIButton(lcd, {w.x}, {w.y}, {w.w}, {w.h}, {w.label!r}, action={h}{c_arg})")
-                lines.append(f"    screen.add({vname})")
-            elif w.type == "Label":
-                c_arg = f", color={ce}" if ce else ""
-                lines.append(f"    {vname} = gfx.UILabel(lcd, {w.x}, {w.y}, {w.label!r}{c_arg})")
-                lines.append(f"    screen.add({vname})")
-            elif w.type == "Toggle":
-                c_arg = f", on_color={ce}" if ce else ""
-                lines.append(f"    {vname} = gfx.UIToggle(lcd, {w.x}, {w.y}, {w.w}, {w.h}, onchange={h}{c_arg})")
-                lines.append(f"    screen.add({vname})")
-            elif w.type == "Checkbox":
-                c_arg = f", color={ce}" if ce else ""
-                lines.append(f"    {vname} = gfx.UICheckbox(lcd, {w.x}, {w.y}, {w.label!r}, onchange={h}{c_arg})")
-                lines.append(f"    screen.add({vname})")
-            elif w.type == "Slider":
-                c_arg = f", color={ce}" if ce else ""
-                lines.append(f"    {vname} = gfx.UISlider(lcd, {w.x}, {w.y}, {w.w}, {w.h}, onchange={h}{c_arg})")
-                lines.append(f"    screen.add({vname})")
-            elif w.type == "ProgressBar":
-                c_arg = f", color={ce}" if ce else ""
-                lines.append(f"    {vname} = gfx.UIProgressBar(lcd, {w.x}, {w.y}, {w.w}, {w.h}, value=60, show_percent=True{c_arg})")
-                lines.append(f"    screen.add({vname})")
-            elif w.type == "Card":
-                c_arg = f", bg={ce}" if ce else ""
-                lines.append(f"    {vname} = gfx.UICard(lcd, {w.x}, {w.y}, {w.w}, {w.h}, title={w.label!r}{c_arg})")
-                lines.append(f"    screen.add({vname})")
-            elif w.type == "List":
-                lines.append(f"    {vname} = gfx.UIList(lcd, {w.x}, {w.y}, {w.w}, {w.h}, items=['Item 1', 'Item 2', 'Item 3'], onselect={h})")
-                lines.append(f"    screen.add({vname})")
-            elif w.type == "Dropdown":
-                lines.append(f"    {vname} = gfx.UIDropdown(lcd, {w.x}, {w.y}, {w.w}, {w.h}, options=['Option 1', 'Option 2', 'Option 3'], onchange={h})")
-                lines.append(f"    screen.add({vname})")
-            elif w.type == "Tabs":
-                lines.append(f"    {vname} = gfx.UITabs(lcd, {w.x}, {w.y}, {w.w}, {w.h}, tabs=['Tab 1', 'Tab 2', 'Tab 3'], onchange={h})")
-                lines.append(f"    screen.add({vname})")
-            elif w.type == "Chart":
-                c_arg = f", color={ce}" if ce else ""
-                lines.append(f"    {vname} = gfx.UIChart(lcd, {w.x}, {w.y}, {w.w}, {w.h}, data=[20, 45, 30, 75, 60]{c_arg})")
-                lines.append(f"    screen.add({vname})")
-            elif w.type == "Divider":
-                col = ce or 'gfx.theme("border")'
-                dividers.append(f"    gfx.draw_hline({w.x}, {w.y + w.h // 2}, {w.w}, {col})")
-
-        lines.append("")
-        lines.append("    screen.start(animate=False)")
-        lines.extend(dividers)
-        lines.extend([
+            "    while running:",
+            "        active_screen.poll()",
+            "        time.sleep_ms(20)",
             "",
-            "    while True:",
-            "        screen.poll()",
-            "        time.sleep_ms(25)",
+            "    active_screen.close(animate=False)",
             "",
             "",
             "main()",
@@ -997,6 +1220,7 @@ class UIStudioPanel(ttk.Frame):
             self.on_send_to_editor(f"{app_name}.py", code)
 
     def _save_design(self):
+        self._save_current_screen_meta()
         app_name = _safe_ident(self.app_name_var.get(), "app")
         initial_dir = self.repo_root if self.repo_root.exists() else Path.home()
         path = filedialog.asksaveasfilename(
@@ -1009,19 +1233,16 @@ class UIStudioPanel(ttk.Frame):
         )
         if not path:
             return
+        screens_data = {}
+        for sname, scr in self.screens.items():
+            d = asdict(scr)
+            screens_data[sname] = d
         payload = {
             "app_name": self.app_name_var.get(),
             "app_author": self.app_author_var.get(),
             "app_version": self.app_version_var.get(),
-            "screen_title": self.screen_title_var.get(),
-            "theme": self.theme_var.get(),
-            "screen_bg": self.screen_bg_var.get(),
-            "taskbar_bg": self.taskbar_bg_var.get(),
-            "title_fg": self.title_fg_var.get(),
-            "taskbar_h": self.taskbar_h_var.get(),
-            "orientation": self.orientation_var.get(),
-            "exit_btn": self.exit_btn_var.get(),
-            "widgets": self._snapshot(),
+            "current_screen": self.current_screen_name,
+            "screens": screens_data,
         }
         try:
             Path(path).write_text(json.dumps(payload, indent=2))
@@ -1041,20 +1262,48 @@ class UIStudioPanel(ttk.Frame):
             return
         try:
             data = json.loads(Path(path).read_text())
-            self._push_undo()
             self.app_name_var.set(data.get("app_name", "MyZenoApp"))
             self.app_author_var.set(data.get("app_author", "ZenoDev"))
             self.app_version_var.set(data.get("app_version", "1.0.0"))
-            self.screen_title_var.set(data.get("screen_title", "My App"))
-            self.theme_var.set(data.get("theme", "dark"))
-            self.screen_bg_var.set(data.get("screen_bg", ""))
-            self.taskbar_bg_var.set(data.get("taskbar_bg", ""))
-            self.title_fg_var.set(data.get("title_fg", ""))
-            self.taskbar_h_var.set(str(data.get("taskbar_h", TASKBAR_H)))
-            self.orientation_var.set(data.get("orientation", "Landscape (480x320)"))
-            self.exit_btn_var.set(bool(data.get("exit_btn", True)))
-            self._on_orientation_change()
-            self._restore_snapshot(data.get("widgets", []))
+            if "screens" in data and isinstance(data["screens"], dict) and data["screens"]:
+                self.screens.clear()
+                for sname, sdata in data["screens"].items():
+                    widgets = [StudioWidget(**wd) for wd in sdata.get("widgets", [])]
+                    self.screens[sname] = StudioScreen(
+                        name=sdata.get("name", sname),
+                        title=sdata.get("title", sname),
+                        theme=sdata.get("theme", "dark"),
+                        screen_bg=sdata.get("screen_bg", ""),
+                        taskbar_bg=sdata.get("taskbar_bg", ""),
+                        title_fg=sdata.get("title_fg", ""),
+                        taskbar_h=int(sdata.get("taskbar_h", TASKBAR_H)),
+                        orientation=sdata.get("orientation", "Landscape (480x320)"),
+                        exit_btn=bool(sdata.get("exit_btn", True)),
+                        widgets=widgets,
+                    )
+                cur = data.get("current_screen")
+                if cur not in self.screens:
+                    cur = next(iter(self.screens))
+                self.screen_combo["values"] = list(self.screens.keys())
+                self.current_screen_name = cur
+                self.screen_var.set(cur)
+                self._load_screen_meta(self.screens[cur])
+                self.selected = None
+                self._populate_inspector()
+                self._refresh_elements_tree()
+                self._sync_blocks_palette()
+                self._on_orientation_change()
+            else:
+                self.screen_title_var.set(data.get("screen_title", "Screen 1"))
+                self.theme_var.set(data.get("theme", "dark"))
+                self.screen_bg_var.set(data.get("screen_bg", ""))
+                self.taskbar_bg_var.set(data.get("taskbar_bg", ""))
+                self.title_fg_var.set(data.get("title_fg", ""))
+                self.taskbar_h_var.set(str(data.get("taskbar_h", TASKBAR_H)))
+                self.orientation_var.set(data.get("orientation", "Landscape (480x320)"))
+                self.exit_btn_var.set(bool(data.get("exit_btn", True)))
+                self._on_orientation_change()
+                self._restore_snapshot(data.get("widgets", []))
         except (OSError, json.JSONDecodeError, TypeError) as e:
             messagebox.showerror("Load Failed", str(e))
 

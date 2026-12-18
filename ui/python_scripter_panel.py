@@ -10,6 +10,7 @@ Provides:
   * Run active script on device + interactive REPL console
 """
 
+import queue
 import threading
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, simpledialog
@@ -35,12 +36,15 @@ class PythonScripterPanel(ttk.Frame):
         self._tree_paths: dict[str, DeviceEntry] = {}
         self._remote_by_tab: dict[object, str] = {}
         self._busy = False
+        self._rx_queue: queue.Queue[str] = queue.Queue()
+        self._ui_queue: queue.Queue[callable] = queue.Queue()
 
         self.rowconfigure(1, weight=1)
         self.columnconfigure(0, weight=1)
 
         self._build_toolbar()
         self._build_body()
+        self.after(30, self._poll_queues)
 
     # ── Top Toolbar (Clean 2-row layout) ──────────────────────────────────
     def _build_toolbar(self):
@@ -178,6 +182,33 @@ class PythonScripterPanel(ttk.Frame):
         if ports and self.port_var.get() not in ports:
             self.port_var.set(ports[0])
 
+    def _poll_queues(self):
+        """Drain background serial RX and UI callbacks safely on the Tkinter main thread."""
+        if not self.winfo_exists():
+            return
+        chunks = []
+        total_chars = 0
+        while total_chars < 8192:
+            try:
+                chunk = self._rx_queue.get_nowait()
+                chunks.append(chunk)
+                total_chars += len(chunk)
+            except queue.Empty:
+                break
+        if chunks:
+            self._append_repl_raw("".join(chunks))
+
+        for _ in range(32):
+            try:
+                cb = self._ui_queue.get_nowait()
+                cb()
+            except queue.Empty:
+                break
+            except Exception as e:
+                log.error(f"UI queue callback error: {e}")
+
+        self.after(30, self._poll_queues)
+
     def _append_repl_raw(self, text: str):
         """Append raw streamed serial text to the REPL console without extra newlines."""
         clean = text.replace("\r\n", "\n").replace("\r", "")
@@ -190,26 +221,38 @@ class PythonScripterPanel(ttk.Frame):
         if self.device.is_connected():
             self.device.disconnect()
             self.connect_btn.configure(text="Connect")
-            self.status_lbl.configure(text="Disconnected", foreground="#f14c4c")
+            self.status_lbl.configure(text="● Disconnected", foreground="#f14c4c")
             self.console.append("[scripter] Disconnected.")
             return
 
         port = self.port_var.get().strip()
         baud = int(self.baud_var.get() or 115200)
-        try:
-            self.device.connect(port, baud)
-            self.connect_btn.configure(text="Disconnect")
-            self.status_lbl.configure(text=f"Connected: {port}", foreground="#4ec9b0")
-            self.console.append(f"[scripter] Connected to {port} @ {baud} (sent Ctrl+C)", "INFO")
-            self.device.start_stream(
-                lambda txt: self.after(0, lambda t=txt: self._append_repl_raw(t))
-            )
-            # Nudge prompt so '>>> ' appears immediately in the Shell, then list files
-            self.device.send_raw_bytes(b"\r\n")
-            self.after(200, self.refresh_device_files)
-        except DeviceError as e:
-            messagebox.showerror("Connection Failed", str(e))
-            self.console.append(f"[scripter] {e}", "ERROR")
+        self.connect_btn.configure(state="disabled", text="Connecting...")
+        self.status_lbl.configure(text=f"Connecting {port}...", foreground="#e5c07b")
+
+        def worker():
+            try:
+                self.device.connect(port, baud)
+                self.device.start_stream(self._rx_queue.put)
+                self.device.send_raw_bytes(b"\r\n")
+
+                def on_ok():
+                    self.connect_btn.configure(state="normal", text="Disconnect")
+                    self.status_lbl.configure(text=f"● Connected: {port}", foreground="#4ec9b0")
+                    self.console.append(f"[scripter] Connected to {port} @ {baud} (sent Ctrl+C)", "INFO")
+                    self.after(250, self.refresh_device_files)
+
+                self._ui_queue.put(on_ok)
+            except Exception as e:
+                err = str(e)
+                def on_err():
+                    self.connect_btn.configure(state="normal", text="Connect")
+                    self.status_lbl.configure(text="● Disconnected", foreground="#f14c4c")
+                    self.console.append(f"[scripter] {err}", "ERROR")
+                    messagebox.showerror("Connection Failed", err)
+                self._ui_queue.put(on_err)
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def _run_device_task(self, label: str, fn, on_success=None):
         if not self.device.is_connected():
@@ -227,20 +270,20 @@ class PythonScripterPanel(ttk.Frame):
                 def done():
                     self._busy = False
                     if self.device.is_connected():
-                        self.status_lbl.configure(text=f"Connected: {self.device.port}", foreground="#4ec9b0")
+                        self.status_lbl.configure(text=f"● Connected: {self.device.port}", foreground="#4ec9b0")
                     if on_success:
                         on_success(res)
-                self.after(0, done)
+                self._ui_queue.put(done)
             except Exception as e:
                 err = str(e)
                 log.error(f"Device task '{label}' failed: {err}")
                 def fail():
                     self._busy = False
                     if self.device.is_connected():
-                        self.status_lbl.configure(text=f"Connected: {self.device.port}", foreground="#4ec9b0")
+                        self.status_lbl.configure(text=f"● Connected: {self.device.port}", foreground="#4ec9b0")
                     self.console.append(f"[{label}] {err}", "ERROR")
                     messagebox.showerror(label, err)
-                self.after(0, fail)
+                self._ui_queue.put(fail)
 
         threading.Thread(target=worker, daemon=True).start()
 

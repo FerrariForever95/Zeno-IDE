@@ -56,7 +56,10 @@ class MicroPythonDevice:
             return
 
         def reader():
-            while not self._stream_stop.is_set() and self.is_connected():
+            while not self._stream_stop.is_set():
+                ser = self._ser
+                if ser is None or not getattr(ser, "is_open", False):
+                    break
                 if self._stream_paused:
                     time.sleep(0.02)
                     continue

@@ -230,6 +230,15 @@ class UIStudioPanel(ttk.Frame):
         theme_cb.pack(side="left", padx=2)
         theme_cb.bind("<<ComboboxSelected>>", lambda *_: self._redraw_canvas())
 
+        ttk.Button(
+            bar, text="App Bg...",
+            command=lambda: self._pick_screen_color(self.screen_bg_var, "#000000"),
+        ).pack(side="left", padx=(4, 2))
+        ttk.Button(
+            bar, text="Auto Bg",
+            command=lambda: (self.screen_bg_var.set(""), self._redraw_canvas()),
+        ).pack(side="left", padx=(0, 4))
+
         orient_cb = ttk.Combobox(
             bar, textvariable=self.orientation_var,
             values=["Landscape (480x320)", "Portrait (320x480)"],

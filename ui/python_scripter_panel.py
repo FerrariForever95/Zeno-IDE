@@ -172,6 +172,14 @@ class PythonScripterPanel(ttk.Frame):
         if ports and self.port_var.get() not in ports:
             self.port_var.set(ports[0])
 
+    def _append_repl_raw(self, text: str):
+        """Append raw streamed serial text to the REPL console without extra newlines."""
+        clean = text.replace("\r\n", "\n").replace("\r", "")
+        self.console.configure(state="normal")
+        self.console.insert("end", clean)
+        self.console.see("end")
+        self.console.configure(state="disabled")
+
     def _toggle_connect(self):
         if self.device.is_connected():
             self.device.disconnect()
@@ -186,8 +194,13 @@ class PythonScripterPanel(ttk.Frame):
             self.device.connect(port, baud)
             self.connect_btn.configure(text="Disconnect")
             self.status_lbl.configure(text=f"Connected: {port}", foreground="#4ec9b0")
-            self.console.append(f"[scripter] Connected to {port} @ {baud}", "INFO")
-            self.refresh_device_files()
+            self.console.append(f"[scripter] Connected to {port} @ {baud} (sent Ctrl+C)", "INFO")
+            self.device.start_stream(
+                lambda txt: self.after(0, lambda t=txt: self._append_repl_raw(t))
+            )
+            # Nudge prompt so '>>> ' appears immediately in the Shell, then list files
+            self.device.send_raw_bytes(b"\r\n")
+            self.after(200, self.refresh_device_files)
         except DeviceError as e:
             messagebox.showerror("Connection Failed", str(e))
             self.console.append(f"[scripter] {e}", "ERROR")
@@ -420,30 +433,38 @@ class PythonScripterPanel(ttk.Frame):
             ),
         )
 
-    # ── Execution & REPL ──────────────────────────────────────────────────
+    # ── Execution & REPL (Thonny-style live Shell) ────────────────────────
     def _run_active_on_device(self):
+        if not self.device.is_connected():
+            messagebox.showwarning("Device", "Connect to a MicroPython device first.")
+            return
         tab = self.editor._get_active_tab()
         if not tab:
             return
         code = tab.text.get("1.0", "end-1c")
-        self.console.append("[scripter] Running script on device...", "INFO")
-        self._run_device_task(
-            "Run script",
-            lambda: self.device.exec_raw(code, timeout=30.0),
-            on_success=lambda out: self.console.append(out.rstrip() if out.strip() else "[scripter] Finished (no output)."),
-        )
+        self.console.append("\n[scripter] Running script on device (Ctrl+C to stop)...", "INFO")
+        threading.Thread(
+            target=lambda: self._run_paste_bg(code),
+            daemon=True,
+        ).start()
+
+    def _run_paste_bg(self, code: str):
+        try:
+            self.device.run_paste_mode(code)
+        except Exception as e:
+            err = str(e)
+            self.after(0, lambda msg=err: self.console.append(f"[run error] {msg}", "ERROR"))
 
     def _send_repl_line(self, event=None):
-        line = self.repl_entry.get().strip()
-        if not line:
-            return
+        line = self.repl_entry.get()
         self.repl_entry.delete(0, "end")
-        self.console.append(f">>> {line}")
-        self._run_device_task(
-            "REPL",
-            lambda: self.device.exec_raw(line, timeout=10.0),
-            on_success=lambda out: self.console.append(out.rstrip()) if out.strip() else None,
-        )
+        if not self.device.is_connected():
+            messagebox.showwarning("Device", "Connect to a MicroPython device first.")
+            return
+        try:
+            self.device.send_repl_line(line)
+        except Exception as e:
+            self.console.append(f"[REPL error] {e}", "ERROR")
 
     def _open_logo_editor(self):
         dlg = LogoEditorDialog(self, app_name="App")

@@ -8,6 +8,7 @@ over pyserial without requiring external CLI tools.
 
 import ast
 import base64
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,30 +37,84 @@ class MicroPythonDevice:
     def __init__(self):
         self._ser = None
         self._rx_buf = bytearray()
+        self._io_lock = threading.Lock()
+        self._stream_cb: Optional[Callable[[str], None]] = None
+        self._stream_thread: Optional[threading.Thread] = None
+        self._stream_stop = threading.Event()
+        self._stream_paused = False
         self.port: str = ""
         self.baud: int = 115200
 
     def is_connected(self) -> bool:
         return self._ser is not None and getattr(self._ser, "is_open", False)
 
+    def start_stream(self, on_data: Callable[[str], None]):
+        """Start Thonny-style live background reader for normal REPL output."""
+        self._stream_cb = on_data
+        self._stream_stop.clear()
+        if self._stream_thread and self._stream_thread.is_alive():
+            return
+
+        def reader():
+            while not self._stream_stop.is_set() and self.is_connected():
+                if self._stream_paused:
+                    time.sleep(0.02)
+                    continue
+                if self._io_lock.acquire(blocking=False):
+                    try:
+                        if self._ser and self._ser.is_open and not self._stream_paused:
+                            waiting = self._ser.in_waiting
+                            if waiting:
+                                data = self._ser.read(waiting)
+                                if data and self._stream_cb:
+                                    text = data.decode("utf-8", errors="replace")
+                                    self._stream_cb(text)
+                    except Exception:
+                        pass
+                    finally:
+                        self._io_lock.release()
+                time.sleep(0.02)
+
+        self._stream_thread = threading.Thread(target=reader, daemon=True)
+        self._stream_thread.start()
+
+    def stop_stream(self):
+        self._stream_stop.set()
+        self._stream_cb = None
+
+    def send_raw_bytes(self, data: bytes):
+        self._ensure_connected()
+        with self._io_lock:
+            self._ser.write(data)
+
+    def send_repl_line(self, line: str):
+        """Send a line to the normal MicroPython REPL (responses stream live)."""
+        self.send_raw_bytes((line + "\r\n").encode("utf-8"))
+
+    def run_paste_mode(self, code: str):
+        """Run a script in MicroPython paste mode (Ctrl+E ... Ctrl+D) so output streams live."""
+        self._ensure_connected()
+        with self._io_lock:
+            self._ser.write(b"\r\x03\x03")
+            time.sleep(0.08)
+            self._ser.write(b"\x05")  # Ctrl-E: paste mode
+            time.sleep(0.05)
+            payload = code.replace("\r\n", "\n").replace("\n", "\r").encode("utf-8")
+            for i in range(0, len(payload), 256):
+                self._ser.write(payload[i:i + 256])
+                time.sleep(0.01)
+            self._ser.write(b"\r\x04")  # Ctrl-D: execute pasted script
+
     def interrupt(self):
         """Send KeyboardInterrupt (Ctrl+C) and exit raw REPL if active."""
         self._ensure_connected()
-        self._rx_buf.clear()
-        self._ser.reset_input_buffer()
-        self._ser.write(b"\x02")  # Ctrl-B: ensure not stuck in raw REPL
-        time.sleep(0.05)
-        self._ser.write(b"\r\x03")
-        time.sleep(0.12)
-        self._ser.write(b"\x03")
-        time.sleep(0.2)
-        try:
-            waiting = self._ser.in_waiting
-            if waiting:
-                self._ser.read(waiting)
-        except Exception:
-            pass
-        self._rx_buf.clear()
+        with self._io_lock:
+            self._rx_buf.clear()
+            self._ser.write(b"\x02")  # Ctrl-B: ensure not stuck in raw REPL
+            time.sleep(0.04)
+            self._ser.write(b"\r\x03")
+            time.sleep(0.1)
+            self._ser.write(b"\x03")
 
     def connect(self, port: str, baud: int = 115200):
         try:
@@ -72,10 +127,11 @@ class MicroPythonDevice:
             ser = serial.Serial()
             ser.port = port
             ser.baudrate = baud
-            ser.timeout = 0.5
+            ser.timeout = 0.2
             ser.write_timeout = 2.0
-            # Avoid unintended ESP32 auto-reset on DTR/RTS assertion when opening port
-            ser.dtr = False
+            # DTR=True is required for ESP32-S3 TinyUSB CDC to transmit data to host;
+            # RTS=False avoids unintended EN reset on classic UART adapters.
+            ser.dtr = True
             ser.rts = False
             ser.open()
             self._ser = ser
@@ -83,7 +139,6 @@ class MicroPythonDevice:
             self.port = port
             self.baud = baud
             time.sleep(0.15)
-            # Send KeyboardInterrupt on connect so any running app/loop yields the REPL
             self.interrupt()
             log.info(f"Connected to MicroPython device on {port} @ {baud}")
         except Exception as e:
@@ -91,6 +146,7 @@ class MicroPythonDevice:
             raise DeviceError(f"Failed to open {port}: {e}")
 
     def disconnect(self):
+        self.stop_stream()
         if self._ser is not None:
             try:
                 self._ser.close()
@@ -150,27 +206,31 @@ class MicroPythonDevice:
 
     def exec_raw(self, code: str, timeout: float = 10.0) -> str:
         """Execute Python snippet in raw REPL and return stdout; raises DeviceError on stderr."""
-        self.enter_raw_repl()
-        try:
-            payload = code.encode("utf-8")
-            for i in range(0, len(payload), 256):
-                self._ser.write(payload[i:i + 256])
-                time.sleep(0.01)
-            self._ser.write(b"\x04")  # Ctrl-D: execute
+        self._ensure_connected()
+        with self._io_lock:
+            self._stream_paused = True
+            try:
+                self.enter_raw_repl()
+                try:
+                    payload = code.encode("utf-8")
+                    for i in range(0, len(payload), 256):
+                        self._ser.write(payload[i:i + 256])
+                        time.sleep(0.01)
+                    self._ser.write(b"\x04")  # Ctrl-D: execute
 
-            # Wait for 'OK'
-            ok_data = self._read_until(b"OK", timeout=timeout)
-            # Read stdout until \x04, then stderr until \x04>
-            out_raw = self._read_until(b"\x04", timeout=timeout)
-            err_raw = self._read_until(b"\x04>", timeout=timeout)
+                    self._read_until(b"OK", timeout=timeout)
+                    out_raw = self._read_until(b"\x04", timeout=timeout)
+                    err_raw = self._read_until(b"\x04>", timeout=timeout)
 
-            stdout = out_raw[:-1].decode("utf-8", errors="replace")
-            stderr = err_raw[:-2].decode("utf-8", errors="replace").strip()
-            if stderr:
-                raise DeviceError(stderr)
-            return stdout
-        finally:
-            self.exit_raw_repl()
+                    stdout = out_raw[:-1].decode("utf-8", errors="replace")
+                    stderr = err_raw[:-2].decode("utf-8", errors="replace").strip()
+                    if stderr:
+                        raise DeviceError(stderr)
+                    return stdout
+                finally:
+                    self.exit_raw_repl()
+            finally:
+                self._stream_paused = False
 
     def walk_files(self, root: str = "/") -> list[DeviceEntry]:
         """Recursively list all files and directories under `root` on the device."""

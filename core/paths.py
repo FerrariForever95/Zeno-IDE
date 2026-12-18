@@ -7,11 +7,19 @@ the whole IDE follows.
 """
 
 import os
+import sys
 import json
 from pathlib import Path
 
 APP_NAME = "Zeno OS IDE"
 APP_VERSION = "1.0.0"
+
+
+def get_resource_root() -> Path:
+    """Return the bundle root (sys._MEIPASS when frozen, repo root otherwise)."""
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return Path(sys._MEIPASS)
+    return Path(__file__).resolve().parent.parent
 
 # ── IDE's own config/state, separate from the target repo ──────────────────
 IDE_HOME = Path.home() / ".zeno_ide"

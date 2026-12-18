@@ -42,53 +42,59 @@ class PythonScripterPanel(ttk.Frame):
         self._build_toolbar()
         self._build_body()
 
-    # ── Top Toolbar ───────────────────────────────────────────────────────
+    # ── Top Toolbar (Clean 2-row layout) ──────────────────────────────────
     def _build_toolbar(self):
-        bar = ttk.Frame(self, padding=(6, 4))
-        bar.grid(row=0, column=0, sticky="ew")
+        container = ttk.Frame(self, padding=(6, 4))
+        container.grid(row=0, column=0, sticky="ew")
 
-        ttk.Label(bar, text="Port:").pack(side="left")
+        # Row 1: Device connection & Execution
+        row1 = ttk.Frame(container)
+        row1.pack(fill="x", pady=(0, 3))
+
+        ttk.Label(row1, text="Port:").pack(side="left")
         self.port_var = tk.StringVar(value=list_serial_ports()[0])
         self.port_combo = ttk.Combobox(
-            bar, textvariable=self.port_var, values=list_serial_ports(), width=15
+            row1, textvariable=self.port_var, values=list_serial_ports(), width=15
         )
         self.port_combo.pack(side="left", padx=4)
-        ttk.Button(bar, text="⟳", width=3, command=self._refresh_ports).pack(side="left", padx=(0, 4))
+        ttk.Button(row1, text="⟳", width=3, command=self._refresh_ports).pack(side="left", padx=(0, 6))
 
-        ttk.Label(bar, text="Baud:").pack(side="left")
+        ttk.Label(row1, text="Baud:").pack(side="left")
         self.baud_var = tk.StringVar(value="115200")
         ttk.Combobox(
-            bar, textvariable=self.baud_var,
+            row1, textvariable=self.baud_var,
             values=["9600", "57600", "115200", "460800", "921600"],
             width=8, state="readonly",
         ).pack(side="left", padx=4)
 
-        self.connect_btn = ttk.Button(bar, text="Connect", command=self._toggle_connect)
-        self.connect_btn.pack(side="left", padx=4)
+        self.connect_btn = ttk.Button(row1, text="Connect", style="Accent.TButton", command=self._toggle_connect)
+        self.connect_btn.pack(side="left", padx=6)
 
-        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=6)
+        ttk.Separator(row1, orient="vertical").pack(side="left", fill="y", padx=6)
 
-        ttk.Button(bar, text="Run on Device", command=self._run_active_on_device).pack(side="left", padx=2)
-        ttk.Button(bar, text="Interrupt (Ctrl+C)", command=self._send_interrupt).pack(side="left", padx=2)
-        ttk.Button(bar, text="Soft Reset", command=self._soft_reset).pack(side="left", padx=2)
+        ttk.Button(row1, text="▶ Run on Device (F5)", command=self._run_active_on_device).pack(side="left", padx=2)
+        ttk.Button(row1, text="Interrupt (Ctrl+C)", command=self._send_interrupt).pack(side="left", padx=2)
+        ttk.Button(row1, text="Soft Reset", command=self._soft_reset).pack(side="left", padx=2)
 
-        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=6)
-
-        ttk.Button(bar, text="New Script", command=lambda: self.editor.new_file()).pack(side="left", padx=2)
-        ttk.Button(bar, text="Open Local...", command=self._open_local_file).pack(side="left", padx=2)
-        ttk.Button(bar, text="Save Local", command=lambda: self.editor.save_active()).pack(side="left", padx=2)
-        ttk.Button(bar, text="Save to Device...", command=self._save_active_to_device).pack(side="left", padx=2)
-
-        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=6)
-
-        ttk.Button(bar, text="Upload Files...", command=self._upload_files).pack(side="left", padx=2)
-        ttk.Button(bar, text="Download All...", command=self._download_all_from_device).pack(side="left", padx=2)
-        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=6)
-        ttk.Button(bar, text="Logo...", command=self._open_logo_editor).pack(side="left", padx=2)
-        ttk.Button(bar, text="Build App...", command=self._open_app_builder).pack(side="left", padx=2)
-
-        self.status_lbl = ttk.Label(bar, text="Disconnected", foreground="#f14c4c")
+        self.status_lbl = ttk.Label(row1, text="● Disconnected", foreground="#f14c4c")
         self.status_lbl.pack(side="right", padx=6)
+
+        # Row 2: Script files, Device transfer & App Packaging
+        row2 = ttk.Frame(container)
+        row2.pack(fill="x")
+
+        ttk.Button(row2, text="New Script", command=lambda: self.editor.new_file()).pack(side="left", padx=2)
+        ttk.Button(row2, text="Open Local...", command=self._open_local_file).pack(side="left", padx=2)
+        ttk.Button(row2, text="Save Local", command=lambda: self.editor.save_active()).pack(side="left", padx=2)
+        ttk.Button(row2, text="Save to Device...", command=self._save_active_to_device).pack(side="left", padx=2)
+
+        ttk.Separator(row2, orient="vertical").pack(side="left", fill="y", padx=6)
+
+        ttk.Button(row2, text="Upload Files...", command=self._upload_files).pack(side="left", padx=2)
+        ttk.Button(row2, text="Download All...", command=self._download_all_from_device).pack(side="left", padx=2)
+
+        ttk.Button(row2, text="Build & Deploy App...", style="Accent.TButton", command=self._open_app_builder).pack(side="right", padx=2)
+        ttk.Button(row2, text="Edit Logo (50×50)...", command=self._open_logo_editor).pack(side="right", padx=2)
 
     # ── Body: Device Explorer (Left) | Editor + REPL (Right) ──────────────
     def _build_body(self):

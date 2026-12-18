@@ -20,7 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from core.paths import RepoLayout, get_repo_path, set_repo_path, APP_NAME, APP_VERSION
+from core.paths import RepoLayout, get_repo_path, set_repo_path, get_resource_root, IDE_HOME, APP_NAME, APP_VERSION
 from core.config_manager import ConfigManager
 from core.workspace_manager import WorkspaceManager
 from core.build_engine import BuildEngine
@@ -136,6 +136,11 @@ class ZenoIDE(tk.Tk):
         style.map("TButton",
                   background=[("active", ACCENT), ("pressed", ACCENT_HOVER)],
                   foreground=[("active", "#ffffff"), ("pressed", "#ffffff")])
+        style.configure("Accent.TButton", background=ACCENT, foreground="#ffffff",
+                        borderwidth=0, relief="flat", padding=(10, 4))
+        style.map("Accent.TButton",
+                  background=[("active", ACCENT_HOVER), ("pressed", "#1d4ed8")],
+                  foreground=[("active", "#ffffff"), ("pressed", "#ffffff")])
         style.configure("TCheckbutton", background=DARK_PANEL, foreground=DARK_FG)
         style.map("TCheckbutton", background=[("active", DARK_PANEL)])
         style.configure("TEntry", fieldbackground=DARK_SURFACE, foreground=DARK_FG,
@@ -174,9 +179,15 @@ class ZenoIDE(tk.Tk):
 
     # ── Menu bar ─────────────────────────────────────────────────────────
     def _build_menu(self):
-        menubar = tk.Menu(self)
+        menu_cfg = dict(
+            tearoff=0, bg=DARK_PANEL, fg=DARK_FG,
+            activebackground=ACCENT, activeforeground="#ffffff",
+            borderwidth=0,
+        )
+        menubar = tk.Menu(self, bg=DARK_PANEL, fg=DARK_FG, activebackground=ACCENT,
+                          activeforeground="#ffffff", borderwidth=0)
 
-        file_menu = tk.Menu(menubar, tearoff=0)
+        file_menu = tk.Menu(menubar, **menu_cfg)
         file_menu.add_command(label="New File", command=lambda: self.editor_panel.new_file())
         file_menu.add_command(label="Save", command=lambda: self.editor_panel.save_active())
         file_menu.add_command(label="Save As...", command=lambda: self.editor_panel.save_active(save_as=True))
@@ -186,11 +197,11 @@ class ZenoIDE(tk.Tk):
         file_menu.add_command(label="Exit", command=self._on_close)
         menubar.add_cascade(label="File", menu=file_menu)
 
-        edit_menu = tk.Menu(menubar, tearoff=0)
+        edit_menu = tk.Menu(menubar, **menu_cfg)
         edit_menu.add_command(label="Find/Replace", command=lambda: self.editor_panel.open_find_replace())
         menubar.add_cascade(label="Edit", menu=edit_menu)
 
-        build_menu = tk.Menu(menubar, tearoff=0)
+        build_menu = tk.Menu(menubar, **menu_cfg)
         build_menu.add_command(label="Build (Incremental)", accelerator="F5", command=lambda: self._run_build(clean=False))
         build_menu.add_command(label="Clean Build", command=lambda: self._run_build(clean=True))
         build_menu.add_command(label="Cancel Build", command=lambda: self.build_engine.cancel())
@@ -198,7 +209,7 @@ class ZenoIDE(tk.Tk):
         build_menu.add_command(label="Open Existing ESP32 Toolchain...", command=self._open_toolchain)
         menubar.add_cascade(label="Build", menu=build_menu)
 
-        view_menu = tk.Menu(menubar, tearoff=0)
+        view_menu = tk.Menu(menubar, **menu_cfg)
         view_menu.add_command(label="1. UI Studio", accelerator="Ctrl+1", command=lambda: self.level_notebook.select(self.ui_studio_panel))
         view_menu.add_command(label="2. Python Scripter", accelerator="Ctrl+2", command=lambda: self.level_notebook.select(self.python_scripter_panel))
         view_menu.add_command(label="3. OSBuilder", accelerator="Ctrl+3", command=lambda: self.level_notebook.select(self.osbuilder_frame))
@@ -207,7 +218,7 @@ class ZenoIDE(tk.Tk):
         view_menu.add_command(label="Split Editor (OSBuilder)", command=lambda: self.editor_panel.toggle_split())
         menubar.add_cascade(label="View", menu=view_menu)
 
-        help_menu = tk.Menu(menubar, tearoff=0)
+        help_menu = tk.Menu(menubar, **menu_cfg)
         help_menu.add_command(label="About", command=self._show_about)
         menubar.add_cascade(label="Help", menu=help_menu)
 
@@ -394,7 +405,6 @@ class ZenoIDE(tk.Tk):
 
     # ── Plugins ──────────────────────────────────────────────────────────
     def _load_plugins(self):
-        plugins_dir = Path(__file__).parent / "plugins"
         context = {
             "layout": self.layout,
             "config_manager": self.config_manager,
@@ -402,14 +412,21 @@ class ZenoIDE(tk.Tk):
             "build_engine": self.build_engine,
             "firmware_manager": self.firmware_manager,
         }
-        pm = PluginManager(plugins_dir, context)
-        plugins = pm.discover_and_load()
-        for plugin in plugins:
-            try:
-                panel = plugin.build_panel(self.right_notebook)
-                self.right_notebook.add(panel, text=plugin.name)
-            except Exception as e:
-                log.error(f"Plugin '{plugin.name}' failed to build panel: {e}")
+        plugin_dirs = [get_resource_root() / "plugins", IDE_HOME / "plugins"]
+        seen_names = set()
+        for pdir in plugin_dirs:
+            if not pdir.exists():
+                continue
+            pm = PluginManager(pdir, context)
+            for plugin in pm.discover_and_load():
+                if plugin.name in seen_names:
+                    continue
+                seen_names.add(plugin.name)
+                try:
+                    panel = plugin.build_panel(self.right_notebook)
+                    self.right_notebook.add(panel, text=plugin.name)
+                except Exception as e:
+                    log.error(f"Plugin '{plugin.name}' failed to build panel: {e}")
 
     # ── Build orchestration ──────────────────────────────────────────────
     def _run_build(self, clean: bool):

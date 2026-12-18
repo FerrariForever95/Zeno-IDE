@@ -195,70 +195,76 @@ class UIStudioPanel(ttk.Frame):
     def widgets(self, value: list[StudioWidget]):
         self.screens[self.current_screen_name].widgets = value
 
-    # ── Top Toolbar ───────────────────────────────────────────────────────
+    # ── Top Toolbar (Clean 2-row layout) ──────────────────────────────────
     def _build_toolbar(self):
-        bar = ttk.Frame(self)
-        bar.grid(row=0, column=0, sticky="ew", padx=6, pady=4)
+        container = ttk.Frame(self)
+        container.grid(row=0, column=0, sticky="ew", padx=6, pady=(4, 2))
 
-        ttk.Label(bar, text="App:").pack(side="left", padx=(0, 2))
-        ttk.Entry(bar, textvariable=self.app_name_var, width=12).pack(side="left", padx=2)
+        # Row 1: App, Screens, Project & Device Deploy
+        row1 = ttk.Frame(container)
+        row1.pack(fill="x", pady=(0, 3))
 
-        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=6)
+        ttk.Label(row1, text="App:").pack(side="left", padx=(0, 3))
+        ttk.Entry(row1, textvariable=self.app_name_var, width=14).pack(side="left", padx=2)
 
-        # Screen selector dropdown + New Screen + Delete Screen (the 3 screen controls)
+        ttk.Separator(row1, orient="vertical").pack(side="left", fill="y", padx=8)
+
         self.screen_combo = ttk.Combobox(
-            bar, textvariable=self.screen_var,
-            values=list(self.screens.keys()), state="readonly", width=12,
+            row1, textvariable=self.screen_var,
+            values=list(self.screens.keys()), state="readonly", width=13,
         )
         self.screen_combo.pack(side="left", padx=2)
         self.screen_combo.bind("<<ComboboxSelected>>", self._on_screen_selected)
-        ttk.Button(bar, text="New Screen", command=self._new_screen).pack(side="left", padx=2)
-        ttk.Button(bar, text="Delete Screen", command=self._delete_screen).pack(side="left", padx=2)
+        ttk.Button(row1, text="+ New Screen", command=self._new_screen).pack(side="left", padx=2)
+        ttk.Button(row1, text="Delete Screen", command=self._delete_screen).pack(side="left", padx=2)
 
-        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=6)
+        ttk.Button(row1, text="Save App to Device...", style="Accent.TButton", command=self._open_app_deploy).pack(side="right", padx=2)
+        ttk.Button(row1, text="Open in Python Scripter", command=self._send_to_editor).pack(side="right", padx=2)
+        ttk.Button(row1, text="Save .py...", command=self._save_to_repo).pack(side="right", padx=2)
+        ttk.Button(row1, text="Load .zui", command=self._load_design).pack(side="right", padx=2)
+        ttk.Button(row1, text="Save .zui", command=self._save_design).pack(side="right", padx=2)
 
-        ttk.Label(bar, text="Title:").pack(side="left", padx=(2, 2))
-        e_title = ttk.Entry(bar, textvariable=self.screen_title_var, width=12)
+        # Row 2: Screen Appearance, Orientation, Logo & Canvas Controls
+        row2 = ttk.Frame(container)
+        row2.pack(fill="x")
+
+        ttk.Label(row2, text="Screen Title:").pack(side="left", padx=(0, 3))
+        e_title = ttk.Entry(row2, textvariable=self.screen_title_var, width=14)
         e_title.pack(side="left", padx=2)
         self.screen_title_var.trace_add("write", lambda *_: self._redraw_canvas())
 
-        ttk.Label(bar, text="Theme:").pack(side="left", padx=(4, 2))
+        ttk.Label(row2, text="Theme:").pack(side="left", padx=(8, 3))
         theme_cb = ttk.Combobox(
-            bar, textvariable=self.theme_var, values=["dark", "light"],
+            row2, textvariable=self.theme_var, values=["dark", "light"],
             state="readonly", width=6,
         )
         theme_cb.pack(side="left", padx=2)
         theme_cb.bind("<<ComboboxSelected>>", lambda *_: self._redraw_canvas())
 
         ttk.Button(
-            bar, text="App Bg...",
+            row2, text="App Bg...",
             command=lambda: self._pick_screen_color(self.screen_bg_var, "#000000"),
-        ).pack(side="left", padx=(4, 2))
+        ).pack(side="left", padx=(8, 2))
         ttk.Button(
-            bar, text="Auto Bg",
+            row2, text="Auto Bg",
             command=lambda: (self.screen_bg_var.set(""), self._redraw_canvas()),
-        ).pack(side="left", padx=(0, 4))
+        ).pack(side="left", padx=(0, 6))
 
         orient_cb = ttk.Combobox(
-            bar, textvariable=self.orientation_var,
+            row2, textvariable=self.orientation_var,
             values=["Landscape (480x320)", "Portrait (320x480)"],
-            state="readonly", width=17,
+            state="readonly", width=18,
         )
         orient_cb.pack(side="left", padx=4)
         orient_cb.bind("<<ComboboxSelected>>", lambda *_: self._on_orientation_change())
 
-        ttk.Checkbutton(bar, text="Exit X", variable=self.exit_btn_var,
-                        command=self._redraw_canvas).pack(side="left", padx=3)
-        ttk.Checkbutton(bar, text="Snap 10px", variable=self.snap_grid_var,
-                        command=self._redraw_canvas).pack(side="left", padx=3)
+        ttk.Checkbutton(row2, text="Exit X", variable=self.exit_btn_var,
+                        command=self._redraw_canvas).pack(side="left", padx=4)
+        ttk.Checkbutton(row2, text="Snap 10px", variable=self.snap_grid_var,
+                        command=self._redraw_canvas).pack(side="left", padx=4)
 
-        ttk.Button(bar, text="Save App to Device...", command=self._open_app_deploy).pack(side="right", padx=2)
-        ttk.Button(bar, text="Logo...", command=self._open_logo_editor).pack(side="right", padx=2)
-        ttk.Button(bar, text="Save .py...", command=self._save_to_repo).pack(side="right", padx=2)
-        ttk.Button(bar, text="Open in Python Scripter", command=self._send_to_editor).pack(side="right", padx=2)
-        ttk.Button(bar, text="Load .zui", command=self._load_design).pack(side="right", padx=2)
-        ttk.Button(bar, text="Save .zui", command=self._save_design).pack(side="right", padx=2)
-        ttk.Button(bar, text="Clear All", command=self._clear_all).pack(side="right", padx=2)
+        ttk.Button(row2, text="Clear Screen", command=self._clear_all).pack(side="right", padx=2)
+        ttk.Button(row2, text="Edit Logo (50×50)...", command=self._open_logo_editor).pack(side="right", padx=2)
 
     # ── Main Notebook (Design / Blocks / Generated Code) ──────────────────
     def _build_notebook(self):

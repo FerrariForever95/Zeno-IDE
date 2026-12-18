@@ -162,6 +162,7 @@ class EditorTab(ttk.Frame):
             try:
                 content = Path(file_path).read_text(errors="replace")
                 self.text.insert("1.0", content)
+                self.text.edit_modified(False)
                 self._dirty = False
             except OSError as e:
                 log.error(f"Failed to read {file_path}: {e}")
@@ -223,6 +224,9 @@ class EditorTab(ttk.Frame):
         highlight_text_widget(self.text, self._lang_key())
 
     def save(self, save_as: bool = False) -> bool:
+        if not save_as and self.file_path and not self._dirty:
+            log.info(f"No changes to save for {self.file_path}")
+            return True
         path = self.file_path
         if save_as or not path:
             path = ask_save_file(

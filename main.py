@@ -199,6 +199,7 @@ class ZenoIDE(tk.Tk):
         self._nav_bar.configure(bg=t["nav_bg"])
         self._brand_lbl.configure(bg=t["nav_bg"], fg=t["accent"])
         self._hint_lbl.configure(bg=t["nav_bg"], fg=t["muted"])
+        self._top_status_lbl.configure(bg=t["nav_bg"], fg=t["muted"])
         self._theme_btn.configure(text="☀ Light" if new_mode == "light" else "🌙 Dark")
 
         # Update non-ttk tk.Text / tk.Listbox widgets recursively (except design/block canvases)
@@ -327,6 +328,16 @@ class ZenoIDE(tk.Tk):
         )
         self._theme_btn.pack(side="right", padx=(4, 10), pady=6)
 
+        # Global Top Progress Bar & Status Indicator
+        self._top_progress = ttk.Progressbar(
+            self._nav_bar, mode="indeterminate", length=130
+        )
+        self._top_status_lbl = tk.Label(
+            self._nav_bar, text="Ready", bg=t["nav_bg"], fg=t["muted"],
+            font=("Segoe UI", 8),
+        )
+        self._top_status_lbl.pack(side="right", padx=(4, 6))
+
         self._hint_lbl = tk.Label(
             self._nav_bar, text="Ctrl+1 / 2 / 3", bg=t["nav_bg"], fg=t["muted"],
             font=("Segoe UI", 8),
@@ -350,7 +361,7 @@ class ZenoIDE(tk.Tk):
         self.ui_studio_panel.grid(row=0, column=0, sticky="nsew")
 
         # Level 2: Python Scripter (Thonny-style MicroPython IDE)
-        self.python_scripter_panel = PythonScripterPanel(self._content_frame)
+        self.python_scripter_panel = PythonScripterPanel(self._content_frame, on_busy=self.set_busy)
         self.python_scripter_panel.grid(row=0, column=0, sticky="nsew")
 
         # Level 3: OSBuilder (Original OSBuild firmware workspace)
@@ -439,6 +450,19 @@ class ZenoIDE(tk.Tk):
             anchor="w", padding=4,
         )
         self.status_bar.pack(fill="x", side="bottom")
+
+    def set_busy(self, busy: bool, text: str = ""):
+        """Show/hide the top progress bar and status text for any background process."""
+        if busy:
+            self._top_status_lbl.configure(text=text or "Working...")
+            if not self._top_progress.winfo_ismapped():
+                self._top_progress.pack(side="right", padx=(6, 4), pady=10, before=self._top_status_lbl)
+            self._top_progress.start(12)
+        else:
+            self._top_progress.stop()
+            if self._top_progress.winfo_ismapped():
+                self._top_progress.pack_forget()
+            self._top_status_lbl.configure(text=text or "Ready")
 
     def _select_level(self, key: str):
         frame = self._level_frames.get(key)
@@ -572,6 +596,7 @@ class ZenoIDE(tk.Tk):
         self.console_panel.build_tab.output.clear()
         self._build_log_lines = []
         self.right_notebook.select(self.config_panel)  # keep config visible
+        self.set_busy(True, f"Building '{profile_name}'...")
         self.status_bar.configure(text=f"Building profile '{profile_name}'...")
 
         def on_line(line: str):
@@ -584,6 +609,7 @@ class ZenoIDE(tk.Tk):
         self.build_engine.run_build(profile, clean, on_line, on_done)
 
     def _on_build_done(self, rc: int, duration: float, profile):
+        self.set_busy(False, "Build succeeded" if rc == 0 else "Build failed")
         log_text = "\n".join(self._build_log_lines)
         if rc == 0:
             self.status_bar.configure(text=f"Build succeeded in {duration:.1f}s")

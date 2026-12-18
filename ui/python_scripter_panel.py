@@ -30,8 +30,9 @@ log = get_logger("python_scripter")
 class PythonScripterPanel(ttk.Frame):
     """Dedicated MicroPython scripting & device file-management workspace."""
 
-    def __init__(self, parent):
+    def __init__(self, parent, on_busy=None):
         super().__init__(parent)
+        self.on_busy = on_busy
         self.device = MicroPythonDevice()
         self._device_entries: list[DeviceEntry] = []
         self._tree_paths: dict[str, DeviceEntry] = {}
@@ -230,6 +231,8 @@ class PythonScripterPanel(ttk.Frame):
         baud = int(self.baud_var.get() or 115200)
         self.connect_btn.configure(state="disabled", text="Connecting...")
         self.status_lbl.configure(text=f"Connecting {port}...", foreground="#e5c07b")
+        if self.on_busy:
+            self.on_busy(True, f"Connecting {port}...")
 
         def worker():
             try:
@@ -238,6 +241,8 @@ class PythonScripterPanel(ttk.Frame):
                 self.device.send_raw_bytes(b"\r\n")
 
                 def on_ok():
+                    if self.on_busy:
+                        self.on_busy(False, "")
                     self.connect_btn.configure(state="normal", text="Disconnect")
                     self.status_lbl.configure(text=f"● Connected: {port}", foreground="#4ec9b0")
                     self.console.append(f"[scripter] Connected to {port} @ {baud} (sent Ctrl+C)", "INFO")
@@ -247,6 +252,8 @@ class PythonScripterPanel(ttk.Frame):
             except Exception as e:
                 err = str(e)
                 def on_err():
+                    if self.on_busy:
+                        self.on_busy(False, "")
                     self.connect_btn.configure(state="normal", text="Connect")
                     self.status_lbl.configure(text="● Disconnected", foreground="#f14c4c")
                     self.console.append(f"[scripter] {err}", "ERROR")
@@ -264,12 +271,16 @@ class PythonScripterPanel(ttk.Frame):
             return
         self._busy = True
         self.status_lbl.configure(text=f"Busy: {label}...", foreground="#e5c07b")
+        if self.on_busy:
+            self.on_busy(True, f"{label}...")
 
         def worker():
             try:
                 res = fn()
                 def done():
                     self._busy = False
+                    if self.on_busy:
+                        self.on_busy(False, "")
                     if self.device.is_connected():
                         self.status_lbl.configure(text=f"● Connected: {self.device.port}", foreground="#4ec9b0")
                     if on_success:
@@ -280,6 +291,8 @@ class PythonScripterPanel(ttk.Frame):
                 log.error(f"Device task '{label}' failed: {err}")
                 def fail():
                     self._busy = False
+                    if self.on_busy:
+                        self.on_busy(False, "")
                     if self.device.is_connected():
                         self.status_lbl.configure(text=f"● Connected: {self.device.port}", foreground="#4ec9b0")
                     self.console.append(f"[{label}] {err}", "ERROR")
@@ -368,11 +381,15 @@ class PythonScripterPanel(ttk.Frame):
 
     # ── Open / Save / Upload / Download / Backup All ──────────────────────
     def save_active(self, save_as: bool = False):
-        """Ctrl+S handler: save to bound target (device or computer), or ask where to save."""
+        """Ctrl+S handler: save only if modified, to bound target or ask where to save."""
         tab = self.editor._get_active_tab()
         if not tab:
             return
-        if not save_as:
+        if not save_as and (tab in self._remote_by_tab or tab.file_path):
+            if not tab.is_dirty():
+                name = tab.display_name()
+                self.console.append(f"[scripter] No changes to save in '{name}'.")
+                return
             if tab in self._remote_by_tab:
                 self._save_active_to_device(prompt_path=False)
                 return

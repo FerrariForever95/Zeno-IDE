@@ -452,6 +452,111 @@ class PythonScripterPanel(ttk.Frame):
 
         self._run_device_task(f"Open {remote_path}", fetch, on_success=show)
 
+    def _ask_device_save_path(self, default_path: str) -> str:
+        """Device folder-browser dialog showing the same nested folders as Device Files."""
+        win = tk.Toplevel(self)
+        win.title("Save to Zeno OS Device")
+        win.geometry("460x440")
+        win.transient(self.winfo_toplevel())
+        win.grab_set()
+        win.columnconfigure(0, weight=1)
+        win.rowconfigure(1, weight=1)
+
+        default_dir = default_path.rsplit("/", 1)[0] or "/"
+        default_name = default_path.rsplit("/", 1)[-1] or "main.py"
+        if default_name.startswith("[dev] "):
+            default_name = default_name[6:]
+
+        dir_var = tk.StringVar(value=default_dir)
+        name_var = tk.StringVar(value=default_name)
+        result = [""]
+
+        # Top: current target folder + New Folder button
+        top = ttk.Frame(win, padding=(10, 10, 10, 4))
+        top.grid(row=0, column=0, sticky="ew")
+        top.columnconfigure(1, weight=1)
+        ttk.Label(top, text="Folder:").grid(row=0, column=0, sticky="w", padx=(0, 6))
+        ttk.Entry(top, textvariable=dir_var).grid(row=0, column=1, sticky="ew")
+
+        def new_folder():
+            sub = simpledialog.askstring("New Folder", "Folder name:", parent=win)
+            if not sub:
+                return
+            base = dir_var.get().strip().rstrip("/")
+            new_p = f"{base}/{sub.strip('/')}" if base else f"/{sub.strip('/')}"
+            dir_var.set(new_p)
+            iid = tree.insert(folder_iids.get(base or "/", root_iid), "end", text=f"📁 {sub.strip('/')}", open=True)
+            path_by_iid[iid] = new_p
+            folder_iids[new_p] = iid
+            tree.selection_set(iid)
+
+        ttk.Button(top, text="+ Folder", command=new_folder).grid(row=0, column=2, padx=(6, 0))
+
+        # Middle: collapsible nested folder tree
+        tree_frm = ttk.Frame(win, padding=(10, 4))
+        tree_frm.grid(row=1, column=0, sticky="nsew")
+        tree_frm.rowconfigure(0, weight=1)
+        tree_frm.columnconfigure(0, weight=1)
+
+        tree = ttk.Treeview(tree_frm, show="tree")
+        tree.grid(row=0, column=0, sticky="nsew")
+        sb = ttk.Scrollbar(tree_frm, orient="vertical", command=tree.yview)
+        sb.grid(row=0, column=1, sticky="ns")
+        tree.configure(yscrollcommand=sb.set)
+
+        root_iid = tree.insert("", "end", text="📁 / (Device Root)", open=True)
+        path_by_iid: dict[str, str] = {root_iid: "/"}
+        folder_iids: dict[str, str] = {"/": root_iid}
+
+        dirs = [e for e in self._device_entries if e.is_dir]
+        dirs.sort(key=lambda e: (e.path.count("/"), e.name.lower()))
+        for d in dirs:
+            p_path = d.path.rsplit("/", 1)[0] or "/"
+            p_iid = folder_iids.get(p_path, root_iid)
+            iid = tree.insert(p_iid, "end", text=f"📁 {d.name}", open=False)
+            path_by_iid[iid] = d.path
+            folder_iids[d.path] = iid
+
+        if default_dir in folder_iids:
+            sel_iid = folder_iids[default_dir]
+            tree.selection_set(sel_iid)
+            tree.see(sel_iid)
+
+        def on_tree_sel(event=None):
+            sel = tree.selection()
+            if sel and sel[0] in path_by_iid:
+                dir_var.set(path_by_iid[sel[0]])
+
+        tree.bind("<<TreeviewSelect>>", on_tree_sel)
+
+        # Bottom: Filename + Save/Cancel
+        bot = ttk.Frame(win, padding=(10, 6, 10, 10))
+        bot.grid(row=2, column=0, sticky="ew")
+        bot.columnconfigure(1, weight=1)
+        ttk.Label(bot, text="File name:").grid(row=0, column=0, sticky="w", padx=(0, 6))
+        name_ent = ttk.Entry(bot, textvariable=name_var)
+        name_ent.grid(row=0, column=1, sticky="ew")
+        name_ent.focus_set()
+
+        btns = ttk.Frame(bot)
+        btns.grid(row=1, column=0, columnspan=2, sticky="e", pady=(10, 0))
+
+        def do_save():
+            d = dir_var.get().strip().rstrip("/")
+            n = name_var.get().strip().lstrip("/")
+            if not n:
+                messagebox.showwarning("Save", "Please enter a file name.", parent=win)
+                return
+            result[0] = f"{d}/{n}" if d else f"/{n}"
+            win.destroy()
+
+        name_ent.bind("<Return>", lambda *_: do_save())
+        ttk.Button(btns, text="Cancel", command=win.destroy).pack(side="right", padx=(6, 0))
+        ttk.Button(btns, text="Save to Device", style="Accent.TButton", command=do_save).pack(side="right")
+
+        self.wait_window(win)
+        return result[0]
+
     def _save_active_to_device(self, prompt_path: bool = True):
         tab = self.editor._get_active_tab()
         if not tab:
@@ -464,9 +569,7 @@ class PythonScripterPanel(ttk.Frame):
             default_remote = existing_remote or (
                 f"/{Path(tab.file_path).name}" if tab.file_path else f"/{tab.custom_title or 'main.py'}"
             )
-            remote_path = simpledialog.askstring(
-                "Save to Zeno OS Device", "Target path on device:", initialvalue=default_remote, parent=self
-            )
+            remote_path = self._ask_device_save_path(default_remote)
             if not remote_path:
                 return
         if not remote_path.startswith("/"):

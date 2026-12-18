@@ -19,6 +19,7 @@ from tkinter import ttk, messagebox, filedialog
 from pathlib import Path
 
 from core.logging_util import get_logger
+from core.paths import IDE_THEMES, get_ide_theme
 
 log = get_logger("editor")
 
@@ -64,7 +65,7 @@ LANG_RULES[".h"] = LANG_RULES[".c"]
 LANG_RULES[".cpp"] = LANG_RULES[".c"]
 LANG_RULES[".hpp"] = LANG_RULES[".c"]
 
-TAG_COLORS = {
+TAG_COLORS_DARK = {
     "keyword": "#569cd6",
     "comment": "#6a9955",
     "string": "#ce9178",
@@ -76,13 +77,28 @@ TAG_COLORS = {
     "key": "#9cdcfe",
 }
 
+TAG_COLORS_LIGHT = {
+    "keyword": "#0000ff",
+    "comment": "#008000",
+    "string": "#a31515",
+    "number": "#098658",
+    "function": "#795e26",
+    "preprocessor": "#af00db",
+    "variable": "#001080",
+    "target": "#267f99",
+    "key": "#0451a5",
+}
+
+TAG_COLORS = TAG_COLORS_DARK
+
 
 def highlight_text_widget(text_widget: tk.Text, lang_key: str = ".py"):
     """Apply LANG_RULES syntax highlighting for `lang_key` onto any tk.Text widget."""
     rules = LANG_RULES.get(lang_key, [])
     if not rules:
         return
-    for tag, color in TAG_COLORS.items():
+    palette = TAG_COLORS_LIGHT if get_ide_theme() == "light" else TAG_COLORS_DARK
+    for tag, color in palette.items():
         text_widget.tag_configure(tag, foreground=color)
         text_widget.tag_remove(tag, "1.0", "end")
 
@@ -107,16 +123,17 @@ class EditorTab(ttk.Frame):
         self.columnconfigure(1, weight=1)
         self.rowconfigure(0, weight=1)
 
+        t = IDE_THEMES[get_ide_theme()]
         self.linenumbers = tk.Text(
             self, width=5, padx=4, takefocus=0, border=0,
-            background="#1e1e1e", foreground="#5a5a5a", state="disabled",
+            background=t["gutter_bg"], foreground=t["gutter_fg"], state="disabled",
             font=("Consolas", 11),
         )
         self.linenumbers.grid(row=0, column=0, sticky="ns")
 
         self.text = tk.Text(
-            self, wrap="none", undo=True, background="#1e1e1e",
-            foreground="#d4d4d4", insertbackground="#ffffff",
+            self, wrap="none", undo=True, background=t["editor_bg"],
+            foreground=t["editor_fg"], insertbackground=t["cursor"],
             font=("Consolas", 11), border=0, padx=6,
         )
         self.text.grid(row=0, column=1, sticky="nsew")

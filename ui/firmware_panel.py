@@ -13,6 +13,7 @@ from tkinter import ttk, simpledialog, messagebox
 
 from core.firmware_manager import FirmwareManager
 from core.logging_util import get_logger
+from core.paths import IDE_THEMES, get_ide_theme
 
 log = get_logger("firmware_panel")
 
@@ -47,11 +48,13 @@ class FirmwarePanel(ttk.Frame):
         paned = ttk.Panedwindow(self, orient="horizontal")
         paned.grid(row=1, column=0, sticky="nsew", padx=8, pady=(0, 8))
 
-        self.listbox = tk.Listbox(paned, bg="#1e1e1e", fg="#d4d4d4", selectbackground="#094771")
+        t = IDE_THEMES[get_ide_theme()]
+        self.listbox = tk.Listbox(paned, bg=t["editor_bg"], fg=t["editor_fg"],
+                                  selectbackground=t["select_bg"], selectforeground=t["select_fg"])
         self.listbox.bind("<<ListboxSelect>>", self._on_select)
         paned.add(self.listbox, weight=1)
 
-        self.detail_text = tk.Text(paned, bg="#0c0c0c", fg="#d4d4d4", font=("Consolas", 10), wrap="word")
+        self.detail_text = tk.Text(paned, bg=t["console_bg"], fg=t["console_fg"], font=("Consolas", 10), wrap="word")
         paned.add(self.detail_text, weight=2)
 
         self.refresh()

@@ -76,6 +76,67 @@ def set_idf_path(path: str):
     save_ide_settings(settings)
 
 
+IDE_THEMES = {
+    "light": {
+        "bg": "#f3f4f6",
+        "panel": "#ffffff",
+        "surface": "#e5e7eb",
+        "surface_hover": "#d1d5db",
+        "border": "#d1d5db",
+        "fg": "#111827",
+        "muted": "#6b7280",
+        "nav_bg": "#e5e7eb",
+        "nav_fg": "#111827",
+        "accent": "#2563eb",
+        "accent_hover": "#1d4ed8",
+        "select_bg": "#bfdbfe",
+        "select_fg": "#1e3a8a",
+        "editor_bg": "#ffffff",
+        "editor_fg": "#1f2937",
+        "gutter_bg": "#f9fafb",
+        "gutter_fg": "#9ca3af",
+        "cursor": "#111827",
+        "console_bg": "#f8fafc",
+        "console_fg": "#0f172a",
+    },
+    "dark": {
+        "bg": "#16181d",
+        "panel": "#1e2128",
+        "surface": "#262a33",
+        "surface_hover": "#2d323d",
+        "border": "#323744",
+        "fg": "#e6e9ef",
+        "muted": "#9aa2b1",
+        "nav_bg": "#111318",
+        "nav_fg": "#e6e9ef",
+        "accent": "#3b82f6",
+        "accent_hover": "#2563eb",
+        "select_bg": "#1d4ed8",
+        "select_fg": "#ffffff",
+        "editor_bg": "#1e1e1e",
+        "editor_fg": "#d4d4d4",
+        "gutter_bg": "#1e1e1e",
+        "gutter_fg": "#5a5a5a",
+        "cursor": "#ffffff",
+        "console_bg": "#0c0c0c",
+        "console_fg": "#d4d4d4",
+    },
+}
+
+
+def get_ide_theme() -> str:
+    mode = load_ide_settings().get("ide_theme", "light")
+    return mode if mode in IDE_THEMES else "light"
+
+
+def set_ide_theme(mode: str):
+    if mode not in IDE_THEMES:
+        raise ValueError(f"Unknown IDE theme: {mode}")
+    settings = load_ide_settings()
+    settings["ide_theme"] = mode
+    save_ide_settings(settings)
+
+
 class RepoLayout:
     """Derived paths for a given repo root, mirroring builder1.sh layout."""
 

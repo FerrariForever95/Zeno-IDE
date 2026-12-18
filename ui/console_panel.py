@@ -17,6 +17,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 
 from core.logging_util import get_logger
+from core.paths import IDE_THEMES, get_ide_theme
 
 log = get_logger("console_panel")
 
@@ -35,15 +36,17 @@ def list_serial_ports() -> list[str]:
 
 class ScrollingText(tk.Text):
     def __init__(self, parent, **kwargs):
+        t = IDE_THEMES[get_ide_theme()]
         defaults = dict(
-            bg="#0c0c0c", fg="#d4d4d4", insertbackground="#ffffff",
+            bg=t["console_bg"], fg=t["console_fg"], insertbackground=t["cursor"],
             font=("Consolas", 10), wrap="word", state="disabled", height=8,
         )
         defaults.update(kwargs)
         super().__init__(parent, **defaults)
-        self.tag_configure("ERROR", foreground="#f14c4c")
-        self.tag_configure("WARNING", foreground="#e5c07b")
-        self.tag_configure("INFO", foreground="#61afef")
+        is_light = get_ide_theme() == "light"
+        self.tag_configure("ERROR", foreground="#dc2626" if is_light else "#f14c4c")
+        self.tag_configure("WARNING", foreground="#b45309" if is_light else "#e5c07b")
+        self.tag_configure("INFO", foreground="#2563eb" if is_light else "#61afef")
 
     def append(self, text: str, tag: str = None):
         self.configure(state="normal")

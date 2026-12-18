@@ -20,7 +20,18 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from core.paths import RepoLayout, get_repo_path, set_repo_path, get_resource_root, IDE_HOME, APP_NAME, APP_VERSION
+from core.paths import (
+    RepoLayout,
+    get_repo_path,
+    set_repo_path,
+    get_resource_root,
+    get_ide_theme,
+    set_ide_theme,
+    IDE_THEMES,
+    IDE_HOME,
+    APP_NAME,
+    APP_VERSION,
+)
 from core.config_manager import ConfigManager
 from core.workspace_manager import WorkspaceManager
 from core.build_engine import BuildEngine
@@ -55,9 +66,11 @@ class ZenoIDE(tk.Tk):
         super().__init__()
         self.title(f"{APP_NAME} v{APP_VERSION}")
         self.geometry("1440x900")
-        self.configure(bg=DARK_BG)
+        self._ide_theme = get_ide_theme()
+        t = IDE_THEMES[self._ide_theme]
+        self.configure(bg=t["bg"])
 
-        self._apply_theme()
+        self._apply_theme(self._ide_theme)
 
         repo_root = get_repo_path()
         self.layout = RepoLayout(repo_root)
@@ -118,53 +131,94 @@ class ZenoIDE(tk.Tk):
         threading.Thread(target=worker, daemon=True).start()
 
     # ── Theming ──────────────────────────────────────────────────────────
-    def _apply_theme(self):
+    def _apply_theme(self, mode: str = None):
+        if mode is None:
+            mode = self._ide_theme
+        t = IDE_THEMES[mode]
+        self.configure(bg=t["bg"])
         style = ttk.Style(self)
         try:
             style.theme_use("clam")
         except tk.TclError:
             pass
         self.option_add("*Font", ("Segoe UI", 9))
-        style.configure(".", background=DARK_PANEL, foreground=DARK_FG,
-                        fieldbackground=DARK_SURFACE, bordercolor=DARK_BORDER,
-                        troughcolor=DARK_BG)
-        style.configure("TFrame", background=DARK_PANEL)
-        style.configure("TLabel", background=DARK_PANEL, foreground=DARK_FG)
-        style.configure("Muted.TLabel", background=DARK_PANEL, foreground=DARK_MUTED)
-        style.configure("TButton", background=DARK_SURFACE, foreground=DARK_FG,
+        style.configure(".", background=t["panel"], foreground=t["fg"],
+                        fieldbackground=t["surface"], bordercolor=t["border"],
+                        troughcolor=t["bg"])
+        style.configure("TFrame", background=t["panel"])
+        style.configure("TLabel", background=t["panel"], foreground=t["fg"])
+        style.configure("Muted.TLabel", background=t["panel"], foreground=t["muted"])
+        style.configure("TButton", background=t["surface"], foreground=t["fg"],
                         borderwidth=1, relief="flat", padding=(8, 4))
         style.map("TButton",
-                  background=[("active", ACCENT), ("pressed", ACCENT_HOVER)],
+                  background=[("active", t["accent"]), ("pressed", t["accent_hover"])],
                   foreground=[("active", "#ffffff"), ("pressed", "#ffffff")])
-        style.configure("Accent.TButton", background=ACCENT, foreground="#ffffff",
+        style.configure("Accent.TButton", background=t["accent"], foreground="#ffffff",
                         borderwidth=0, relief="flat", padding=(10, 4))
         style.map("Accent.TButton",
-                  background=[("active", ACCENT_HOVER), ("pressed", "#1d4ed8")],
+                  background=[("active", t["accent_hover"]), ("pressed", t["accent_hover"])],
                   foreground=[("active", "#ffffff"), ("pressed", "#ffffff")])
-        style.configure("TCheckbutton", background=DARK_PANEL, foreground=DARK_FG)
-        style.map("TCheckbutton", background=[("active", DARK_PANEL)])
-        style.configure("TEntry", fieldbackground=DARK_SURFACE, foreground=DARK_FG,
-                        insertcolor="#ffffff", borderwidth=1, padding=3)
-        style.configure("TCombobox", fieldbackground=DARK_SURFACE, background=DARK_SURFACE,
-                        foreground=DARK_FG, arrowcolor=DARK_FG, padding=3)
-        style.map("TCombobox", fieldbackground=[("readonly", DARK_SURFACE)],
-                  selectbackground=[("readonly", ACCENT)])
-        style.configure("TNotebook", background=DARK_BG, borderwidth=0, tabmargins=(2, 2, 0, 0))
-        style.configure("TNotebook.Tab", background=DARK_SURFACE, foreground=DARK_MUTED,
+        style.configure("TCheckbutton", background=t["panel"], foreground=t["fg"])
+        style.map("TCheckbutton", background=[("active", t["panel"])])
+        style.configure("TRadiobutton", background=t["panel"], foreground=t["fg"])
+        style.map("TRadiobutton", background=[("active", t["panel"])])
+        style.configure("TEntry", fieldbackground=t["panel"], foreground=t["fg"],
+                        insertcolor=t["cursor"], borderwidth=1, padding=3)
+        style.configure("TCombobox", fieldbackground=t["panel"], background=t["surface"],
+                        foreground=t["fg"], arrowcolor=t["fg"], padding=3)
+        style.map("TCombobox", fieldbackground=[("readonly", t["panel"])],
+                  selectbackground=[("readonly", t["accent"])])
+        style.configure("TNotebook", background=t["bg"], borderwidth=0, tabmargins=(2, 2, 0, 0))
+        style.configure("TNotebook.Tab", background=t["surface"], foreground=t["muted"],
                         padding=(12, 6), borderwidth=0)
         style.map("TNotebook.Tab",
-                  background=[("selected", DARK_PANEL), ("active", "#2d323d")],
-                  foreground=[("selected", DARK_FG), ("active", DARK_FG)])
-        style.configure("Treeview", background=DARK_BG, foreground=DARK_FG,
-                        fieldbackground=DARK_BG, borderwidth=0, rowheight=23)
-        style.map("Treeview", background=[("selected", "#1d4ed8")], foreground=[("selected", "#ffffff")])
-        style.configure("Treeview.Heading", background=DARK_SURFACE, foreground=DARK_FG, relief="flat")
-        style.configure("TSeparator", background=DARK_BORDER)
-        style.configure("TPanedwindow", background=DARK_BORDER)
-        style.configure("TScrollbar", background=DARK_SURFACE, troughcolor=DARK_BG,
-                        borderwidth=0, arrowcolor=DARK_MUTED)
-        style.configure("TLabelFrame", background=DARK_PANEL, foreground=DARK_FG, bordercolor=DARK_BORDER)
-        style.configure("TLabelFrame.Label", background=DARK_PANEL, foreground=DARK_MUTED)
+                  background=[("selected", t["panel"]), ("active", t["surface_hover"])],
+                  foreground=[("selected", t["fg"]), ("active", t["fg"])])
+        style.configure("Treeview", background=t["editor_bg"], foreground=t["editor_fg"],
+                        fieldbackground=t["editor_bg"], borderwidth=0, rowheight=23)
+        style.map("Treeview", background=[("selected", t["select_bg"])],
+                  foreground=[("selected", t["select_fg"])])
+        style.configure("Treeview.Heading", background=t["surface"], foreground=t["fg"], relief="flat")
+        style.configure("TSeparator", background=t["border"])
+        style.configure("TPanedwindow", background=t["border"])
+        style.configure("TScrollbar", background=t["surface"], troughcolor=t["bg"],
+                        borderwidth=0, arrowcolor=t["muted"])
+        style.configure("TLabelFrame", background=t["panel"], foreground=t["fg"], bordercolor=t["border"])
+        style.configure("TLabelFrame.Label", background=t["panel"], foreground=t["muted"])
+
+    def _toggle_ide_theme(self):
+        new_mode = "dark" if self._ide_theme == "light" else "light"
+        self._ide_theme = new_mode
+        set_ide_theme(new_mode)
+        self._apply_theme(new_mode)
+        t = IDE_THEMES[new_mode]
+
+        # Update top nav bar
+        self._nav_bar.configure(bg=t["nav_bg"])
+        self._brand_lbl.configure(bg=t["nav_bg"], fg=t["accent"])
+        self._hint_lbl.configure(bg=t["nav_bg"], fg=t["muted"])
+        self._theme_btn.configure(text="☀ Light" if new_mode == "light" else "🌙 Dark")
+
+        # Update non-ttk tk.Text / tk.Listbox widgets recursively (except design/block canvases)
+        self._recolor_tk_widgets(self, t)
+        # Re-highlight open editor tabs & UI Studio code preview
+        for ed in (self.editor_panel, self.python_scripter_panel.editor):
+            for tab in ed._tabs:
+                tab.linenumbers.configure(bg=t["gutter_bg"], fg=t["gutter_fg"])
+                tab.text.configure(bg=t["editor_bg"], fg=t["editor_fg"], insertbackground=t["cursor"])
+                tab._highlight()
+        self.ui_studio_panel._refresh_code_preview()
+
+    def _recolor_tk_widgets(self, widget, t: dict):
+        if widget in (self.ui_studio_panel.canvas,):
+            return
+        for child in widget.winfo_children():
+            if isinstance(child, tk.Text):
+                child.configure(bg=t["console_bg"], fg=t["console_fg"], insertbackground=t["cursor"])
+            elif isinstance(child, tk.Listbox):
+                child.configure(bg=t["editor_bg"], fg=t["editor_fg"],
+                                selectbackground=t["select_bg"], selectforeground=t["select_fg"])
+            self._recolor_tk_widgets(child, t)
 
     def _prompt_for_repo(self):
         messagebox.showwarning(
@@ -179,12 +233,13 @@ class ZenoIDE(tk.Tk):
 
     # ── Menu bar ─────────────────────────────────────────────────────────
     def _build_menu(self):
+        t = IDE_THEMES[self._ide_theme]
         menu_cfg = dict(
-            tearoff=0, bg=DARK_PANEL, fg=DARK_FG,
-            activebackground=ACCENT, activeforeground="#ffffff",
+            tearoff=0, bg=t["panel"], fg=t["fg"],
+            activebackground=t["accent"], activeforeground="#ffffff",
             borderwidth=0,
         )
-        menubar = tk.Menu(self, bg=DARK_PANEL, fg=DARK_FG, activebackground=ACCENT,
+        menubar = tk.Menu(self, bg=t["panel"], fg=t["fg"], activebackground=t["accent"],
                           activeforeground="#ffffff", borderwidth=0)
 
         file_menu = tk.Menu(menubar, **menu_cfg)
@@ -214,6 +269,7 @@ class ZenoIDE(tk.Tk):
         view_menu.add_command(label="2. Python Scripter", accelerator="Ctrl+2", command=lambda: self._select_level("scripter"))
         view_menu.add_command(label="3. OSBuilder", accelerator="Ctrl+3", command=lambda: self._select_level("osbuilder"))
         view_menu.add_separator()
+        view_menu.add_command(label="Toggle IDE Theme (Light / Dark)", command=self._toggle_ide_theme)
         view_menu.add_command(label="Toggle OSBuilder Tools Panel", command=lambda: self._toggle_right_panel())
         view_menu.add_command(label="Split Editor (OSBuilder)", command=lambda: self.editor_panel.toggle_split())
         menubar.add_cascade(label="View", menu=view_menu)
@@ -240,15 +296,17 @@ class ZenoIDE(tk.Tk):
 
     # ── Main 3-Level Layout (Clean Top Nav + Stacked Workspaces) ─────────
     def _build_layout(self):
+        t = IDE_THEMES[self._ide_theme]
         # Sleek top navigation bar
-        nav = tk.Frame(self, bg="#111318", height=42)
-        nav.pack(fill="x", side="top")
-        nav.pack_propagate(False)
+        self._nav_bar = tk.Frame(self, bg=t["nav_bg"], height=42)
+        self._nav_bar.pack(fill="x", side="top")
+        self._nav_bar.pack_propagate(False)
 
-        tk.Label(
-            nav, text="  ZENO OS IDE  ", bg="#111318", fg="#3b82f6",
+        self._brand_lbl = tk.Label(
+            self._nav_bar, text="  ZENO OS IDE  ", bg=t["nav_bg"], fg=t["accent"],
             font=("Segoe UI", 10, "bold"),
-        ).pack(side="left", padx=(6, 12))
+        )
+        self._brand_lbl.pack(side="left", padx=(6, 12))
 
         self._nav_buttons: dict[str, ttk.Button] = {}
         for key, label in [
@@ -256,14 +314,22 @@ class ZenoIDE(tk.Tk):
             ("scripter", "2. Python Scripter"),
             ("osbuilder", "3. OSBuilder"),
         ]:
-            btn = ttk.Button(nav, text=label, command=lambda k=key: self._select_level(k))
+            btn = ttk.Button(self._nav_bar, text=label, command=lambda k=key: self._select_level(k))
             btn.pack(side="left", padx=3, pady=6)
             self._nav_buttons[key] = btn
 
-        tk.Label(
-            nav, text="Ctrl+1 / 2 / 3 to switch", bg="#111318", fg="#6b7280",
+        self._theme_btn = ttk.Button(
+            self._nav_bar,
+            text="☀ Light" if self._ide_theme == "light" else "🌙 Dark",
+            command=self._toggle_ide_theme,
+        )
+        self._theme_btn.pack(side="right", padx=(4, 10), pady=6)
+
+        self._hint_lbl = tk.Label(
+            self._nav_bar, text="Ctrl+1 / 2 / 3", bg=t["nav_bg"], fg=t["muted"],
             font=("Segoe UI", 8),
-        ).pack(side="right", padx=12)
+        )
+        self._hint_lbl.pack(side="right", padx=8)
 
         # Stacked content area (no nested notebook borders, zero layout jitter)
         self._content_frame = ttk.Frame(self)

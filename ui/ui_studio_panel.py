@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from core.logging_util import get_logger
+from core.paths import IDE_THEMES, get_ide_theme
 from ui.editor import highlight_text_widget
 from ui.logo_editor_dialog import LogoEditorDialog
 from ui.app_deploy_dialog import AppDeployDialog
@@ -433,6 +434,7 @@ class UIStudioPanel(ttk.Frame):
         t_ent = ttk.Entry(parent, textvariable=self.screen_title_var, width=16)
         t_ent.grid(row=4, column=1, sticky="ew", padx=6, pady=4)
         t_ent.bind("<Return>", lambda *_: self._redraw_canvas())
+        t_ent.bind("<FocusOut>", lambda *_: self._redraw_canvas())
 
         ttk.Label(parent, text="Theme:").grid(row=5, column=0, sticky="w", padx=6, pady=4)
         th_cb = ttk.Combobox(parent, textvariable=self.theme_var, values=["dark", "light"], state="readonly", width=12)
@@ -496,9 +498,10 @@ class UIStudioPanel(ttk.Frame):
         ).pack(side="left")
         ttk.Button(top, text="Refresh", command=self._refresh_code_preview).pack(side="right", padx=2)
 
+        t = IDE_THEMES[get_ide_theme()]
         self.code_preview = tk.Text(
-            self.code_tab, bg="#1e1e1e", fg="#d4d4d4",
-            font=("Consolas", 10), wrap="none",
+            self.code_tab, bg=t["editor_bg"], fg=t["editor_fg"],
+            insertbackground=t["cursor"], font=("Consolas", 10), wrap="none",
         )
         self.code_preview.grid(row=1, column=0, sticky="nsew", padx=6, pady=(0, 6))
         sb = ttk.Scrollbar(self.code_tab, command=self.code_preview.yview)
@@ -518,6 +521,8 @@ class UIStudioPanel(ttk.Frame):
 
     def _on_holder_resize(self, event=None):
         self._resize_after_id = None
+        if not self.winfo_exists():
+            return
         w = self._canvas_holder.winfo_width()
         h = self._canvas_holder.winfo_height()
         if w < 120 or h < 120:

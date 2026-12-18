@@ -9,6 +9,7 @@ from tkinter import ttk, messagebox, simpledialog
 
 from core.git_integration import GitIntegration, GitError
 from core.logging_util import get_logger
+from core.paths import IDE_THEMES, get_ide_theme
 
 log = get_logger("git_panel")
 
@@ -43,13 +44,15 @@ class GitPanel(ttk.Frame):
         mid.grid(row=1, column=0, sticky="ew", padx=8)
         ttk.Label(mid, text="Changed Files:", font=("Segoe UI", 9, "bold")).pack(anchor="w")
 
-        self.status_list = tk.Listbox(self, height=8, bg="#1e1e1e", fg="#d4d4d4",
-                                       selectbackground="#094771", font=("Consolas", 10))
+        t = IDE_THEMES[get_ide_theme()]
+        self.status_list = tk.Listbox(self, height=8, bg=t["editor_bg"], fg=t["editor_fg"],
+                                       selectbackground=t["select_bg"], selectforeground=t["select_fg"],
+                                       font=("Consolas", 10))
         self.status_list.grid(row=2, column=0, sticky="nsew", padx=8, pady=(0, 4))
         self.status_list.bind("<<ListboxSelect>>", self._on_select_file)
 
         ttk.Label(self, text="Diff:", font=("Segoe UI", 9, "bold")).grid(row=3, column=0, sticky="w", padx=8)
-        self.diff_text = tk.Text(self, height=10, bg="#0c0c0c", fg="#d4d4d4",
+        self.diff_text = tk.Text(self, height=10, bg=t["console_bg"], fg=t["console_fg"],
                                   font=("Consolas", 10), wrap="none")
         self.diff_text.grid(row=4, column=0, sticky="nsew", padx=8, pady=(0, 8))
         self.rowconfigure(4, weight=1)

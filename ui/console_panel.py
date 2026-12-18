@@ -37,7 +37,7 @@ class ScrollingText(tk.Text):
     def __init__(self, parent, **kwargs):
         defaults = dict(
             bg="#0c0c0c", fg="#d4d4d4", insertbackground="#ffffff",
-            font=("Consolas", 10), wrap="word", state="disabled",
+            font=("Consolas", 10), wrap="word", state="disabled", height=8,
         )
         defaults.update(kwargs)
         super().__init__(parent, **defaults)

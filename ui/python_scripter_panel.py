@@ -126,7 +126,7 @@ class PythonScripterPanel(ttk.Frame):
         ttk.Entry(search_row, textvariable=self.search_var).grid(row=0, column=1, sticky="ew")
 
         self.device_tree = ttk.Treeview(left, columns=("size",), show="tree headings")
-        self.device_tree.heading("#0", text="Path")
+        self.device_tree.heading("#0", text="Name")
         self.device_tree.heading("size", text="Size")
         self.device_tree.column("#0", width=210)
         self.device_tree.column("size", width=65, anchor="e")
@@ -304,13 +304,38 @@ class PythonScripterPanel(ttk.Frame):
         self._tree_paths.clear()
         query = self.search_var.get().strip().lower()
 
-        for entry in self._device_entries:
-            if query and query not in entry.path.lower():
-                continue
+        if query:
+            matched = [e for e in self._device_entries if query in e.path.lower()]
+            visible_dirs = set()
+            for e in matched:
+                parts = [p for p in e.path.strip("/").split("/") if p]
+                for i in range(1, len(parts)):
+                    visible_dirs.add("/" + "/".join(parts[:i]))
+            entries = [
+                e for e in self._device_entries
+                if e in matched or (e.is_dir and e.path in visible_dirs)
+            ]
+        else:
+            entries = list(self._device_entries)
+
+        # Sort by depth, folders before files, then alphabetically
+        entries.sort(key=lambda e: (e.path.count("/"), not e.is_dir, e.name.lower()))
+
+        folder_iids: dict[str, str] = {"/": ""}
+        for entry in entries:
+            parent_path = entry.path.rsplit("/", 1)[0] or "/"
+            parent_iid = folder_iids.get(parent_path, "")
             icon = "📁" if entry.is_dir else "📄"
             sz = "" if entry.is_dir else f"{entry.size} B"
-            iid = self.device_tree.insert("", "end", text=f"{icon} {entry.path}", values=(sz,))
+            iid = self.device_tree.insert(
+                parent_iid, "end",
+                text=f"{icon} {entry.name}",
+                values=(sz,),
+                open=bool(query),
+            )
             self._tree_paths[iid] = entry
+            if entry.is_dir:
+                folder_iids[entry.path] = iid
 
     def _selected_entry(self):
         sel = self.device_tree.selection()

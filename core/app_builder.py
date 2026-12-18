@@ -160,8 +160,8 @@ except Exception as e:
             raise
 
     if reset_after:
-        emit("Sending soft reset to board...")
-        device.soft_reset()
+        emit("Sending hard reset (machine.reset()) to board...")
+        device.hard_reset()
 
     emit(f"Deployed '{name}' to {app_dir}.")
     return reg_output

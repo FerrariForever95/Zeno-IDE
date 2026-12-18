@@ -79,7 +79,7 @@ class PythonScripterPanel(ttk.Frame):
 
         ttk.Button(row1, text="▶ Run on Device (F5)", command=self._run_active_on_device).pack(side="left", padx=2)
         ttk.Button(row1, text="Interrupt (Ctrl+C)", command=self._send_interrupt).pack(side="left", padx=2)
-        ttk.Button(row1, text="Soft Reset", command=self._soft_reset).pack(side="left", padx=2)
+        ttk.Button(row1, text="Hard Reset", command=self._hard_reset).pack(side="left", padx=2)
 
         self.status_lbl = ttk.Label(row1, text="● Disconnected", foreground="#f14c4c")
         self.status_lbl.pack(side="right", padx=6)
@@ -729,11 +729,14 @@ class PythonScripterPanel(ttk.Frame):
         except Exception as e:
             self.console.append(f"[scripter] Interrupt failed: {e}", "ERROR")
 
-    def _soft_reset(self):
+    def _hard_reset(self):
         if not self.device.is_connected():
             return
         try:
-            self.device.soft_reset()
-            self.console.append("[scripter] Sent soft reset (Ctrl+D).", "INFO")
+            self.device.hard_reset()
+            self.console.append("[scripter] Sent Hard Reset (machine.reset()). Reconnect once board boots.", "INFO")
+            self.device.disconnect()
+            self.connect_btn.configure(text="Connect")
+            self.status_lbl.configure(text="● Disconnected (rebooting)", foreground="#e5c07b")
         except Exception as e:
-            self.console.append(f"[scripter] Reset failed: {e}", "ERROR")
+            self.console.append(f"[scripter] Hard Reset failed: {e}", "ERROR")

@@ -113,7 +113,7 @@ class AppDeployDialog(tk.Toplevel):
         ttk.Entry(pw_row, textvariable=self.super_pw_var, show="*", width=22).pack(side="left", padx=6)
 
         ttk.Checkbutton(
-            dev_box, text="Soft reset board after deploy",
+            dev_box, text="Hard reset board after deploy (machine.reset())",
             variable=self.reset_var,
         ).grid(row=3, column=0, columnspan=2, sticky="w", pady=(4, 0))
 

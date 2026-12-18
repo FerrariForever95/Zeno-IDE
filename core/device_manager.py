@@ -358,6 +358,13 @@ _rm({remote_path!r})
             dest.write_bytes(data)
         return total
 
-    def soft_reset(self):
+    def hard_reset(self):
+        """Perform a true hardware reboot via machine.reset() (never soft reboot)."""
         self._ensure_connected()
-        self._ser.write(b"\r\x03\x04")
+        with self._io_lock:
+            self._ser.write(b"\x02\r\x03\x03\r\nimport machine; machine.reset()\r\n")
+            self._ser.flush()
+        log.info("Sent hard reset (machine.reset()) to device")
+
+    # Alias so no caller ever triggers a soft reboot
+    soft_reset = hard_reset

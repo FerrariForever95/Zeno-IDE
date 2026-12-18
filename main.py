@@ -43,6 +43,7 @@ from core.logging_util import get_logger
 
 from ui.project_explorer import ProjectExplorer
 from ui.editor import EditorPanel
+from ui.blocks_editor_panel import BlocksEditorPanel
 from ui.ui_studio_panel import UIStudioPanel
 from ui.python_scripter_panel import PythonScripterPanel
 from ui.config_panel import ConfigPanel
@@ -269,8 +270,9 @@ class ZenoIDE(tk.Tk):
 
         view_menu = tk.Menu(menubar, **menu_cfg)
         view_menu.add_command(label="1. UI Studio", accelerator="Ctrl+1", command=lambda: self._select_level("studio"))
-        view_menu.add_command(label="2. Python Scripter", accelerator="Ctrl+2", command=lambda: self._select_level("scripter"))
-        view_menu.add_command(label="3. OSBuilder", accelerator="Ctrl+3", command=lambda: self._select_level("osbuilder"))
+        view_menu.add_command(label="2. Blocks Editor", accelerator="Ctrl+2", command=lambda: self._select_level("blocks"))
+        view_menu.add_command(label="3. Python Scripter", accelerator="Ctrl+3", command=lambda: self._select_level("scripter"))
+        view_menu.add_command(label="4. OSBuilder", accelerator="Ctrl+4", command=lambda: self._select_level("osbuilder"))
         view_menu.add_separator()
         view_menu.add_command(label="Toggle IDE Theme (Light / Dark)", command=self._toggle_ide_theme)
         view_menu.add_command(label="Toggle OSBuilder Tools Panel", command=lambda: self._toggle_right_panel())
@@ -314,8 +316,9 @@ class ZenoIDE(tk.Tk):
         self._nav_buttons: dict[str, ttk.Button] = {}
         for key, label in [
             ("studio", "1. UI Studio"),
-            ("scripter", "2. Python Scripter"),
-            ("osbuilder", "3. OSBuilder"),
+            ("blocks", "2. Blocks Editor"),
+            ("scripter", "3. Python Scripter"),
+            ("osbuilder", "4. OSBuilder"),
         ]:
             btn = ttk.Button(self._nav_bar, text=label, command=lambda k=key: self._select_level(k))
             btn.pack(side="left", padx=3, pady=6)
@@ -339,7 +342,7 @@ class ZenoIDE(tk.Tk):
         self._top_status_lbl.pack(side="right", padx=(4, 6))
 
         self._hint_lbl = tk.Label(
-            self._nav_bar, text="Ctrl+1 / 2 / 3", bg=t["nav_bg"], fg=t["muted"],
+            self._nav_bar, text="Ctrl+1 / 2 / 3 / 4", bg=t["nav_bg"], fg=t["muted"],
             font=("Segoe UI", 8),
         )
         self._hint_lbl.pack(side="right", padx=8)
@@ -357,19 +360,30 @@ class ZenoIDE(tk.Tk):
             on_send_to_editor=self._send_studio_code_to_scripter,
             on_repo_changed=lambda: self.project_explorer.refresh() if hasattr(self, "project_explorer") else None,
             device_provider=lambda: self.python_scripter_panel.device,
+            blocks_provider=lambda: self.blocks_editor_panel,
         )
         self.ui_studio_panel.grid(row=0, column=0, sticky="nsew")
 
-        # Level 2: Python Scripter (Thonny-style MicroPython IDE)
+        # Level 2: Blocks Editor (ZenBlocks)
+        self.blocks_editor_panel = BlocksEditorPanel(
+            self._content_frame,
+            on_sync_widgets=lambda: self.blocks_editor_panel.sync_widgets(self.ui_studio_panel.widgets),
+            on_send_to_scripter=lambda: self.ui_studio_panel._send_to_editor(),
+            on_deploy_app=lambda: self.ui_studio_panel._open_app_deploy(),
+        )
+        self.blocks_editor_panel.grid(row=0, column=0, sticky="nsew")
+
+        # Level 3: Python Scripter (Thonny-style MicroPython IDE)
         self.python_scripter_panel = PythonScripterPanel(self._content_frame, on_busy=self.set_busy)
         self.python_scripter_panel.grid(row=0, column=0, sticky="nsew")
 
-        # Level 3: OSBuilder (Original OSBuild firmware workspace)
+        # Level 4: OSBuilder (Original OSBuild firmware workspace)
         self.osbuilder_frame = ttk.Frame(self._content_frame)
         self.osbuilder_frame.grid(row=0, column=0, sticky="nsew")
 
         self._level_frames = {
             "studio": self.ui_studio_panel,
+            "blocks": self.blocks_editor_panel,
             "scripter": self.python_scripter_panel,
             "osbuilder": self.osbuilder_frame,
         }
@@ -472,7 +486,9 @@ class ZenoIDE(tk.Tk):
         frame.tkraise()
         for k, btn in self._nav_buttons.items():
             btn.configure(style="Accent.TButton" if k == key else "TButton")
-        if key == "osbuilder" and not self._osbuilder_sash_done:
+        if key == "blocks":
+            self.blocks_editor_panel.sync_widgets(self.ui_studio_panel.widgets)
+        elif key == "osbuilder" and not self._osbuilder_sash_done:
             self.after(50, self._set_default_sashes)
 
     def _set_default_sashes(self):
@@ -503,13 +519,15 @@ class ZenoIDE(tk.Tk):
         self.bind("<Control-n>", lambda e: self._active_editor().new_file())
         self.bind("<F5>", lambda e: self._run_f5())
 
-        # Quick level switching: Ctrl+1/2/3 and Alt+1/2/3
+        # Quick level switching: Ctrl+1/2/3/4 and Alt+1/2/3/4
         self.bind_all("<Control-Key-1>", lambda e: self._select_level("studio"))
-        self.bind_all("<Control-Key-2>", lambda e: self._select_level("scripter"))
-        self.bind_all("<Control-Key-3>", lambda e: self._select_level("osbuilder"))
+        self.bind_all("<Control-Key-2>", lambda e: self._select_level("blocks"))
+        self.bind_all("<Control-Key-3>", lambda e: self._select_level("scripter"))
+        self.bind_all("<Control-Key-4>", lambda e: self._select_level("osbuilder"))
         self.bind_all("<Alt-Key-1>", lambda e: self._select_level("studio"))
-        self.bind_all("<Alt-Key-2>", lambda e: self._select_level("scripter"))
-        self.bind_all("<Alt-Key-3>", lambda e: self._select_level("osbuilder"))
+        self.bind_all("<Alt-Key-2>", lambda e: self._select_level("blocks"))
+        self.bind_all("<Alt-Key-3>", lambda e: self._select_level("scripter"))
+        self.bind_all("<Alt-Key-4>", lambda e: self._select_level("osbuilder"))
 
     def _toggle_right_panel(self, show: bool = None):
         if show is None:

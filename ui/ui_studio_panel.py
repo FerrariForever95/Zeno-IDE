@@ -22,10 +22,6 @@ from core.paths import IDE_THEMES, get_ide_theme
 from ui.editor import highlight_text_widget
 from ui.logo_editor_dialog import LogoEditorDialog
 from ui.app_deploy_dialog import AppDeployDialog
-from zenblocks.workspace import WorkspaceController
-from zenblocks.palette import PaletteController
-from zenblocks.component_factory import ComponentBlockFactory
-from zenblocks.code_generator import CodeGenerator
 
 log = get_logger("ui_studio")
 
@@ -63,19 +59,133 @@ PREVIEW_THEMES = {
 }
 
 WIDGET_DEFAULTS = {
-    "Button":      dict(w=120, h=36, label="Button",   color="", extra={}),
-    "Label":       dict(w=120, h=20, label="Label",    color="", extra={"scale": 1}),
+    "Button":      dict(w=120, h=36, label="Button",   color="", extra={"scale": 1, "radius": 8, "text_color": ""}),
+    "Label":       dict(w=120, h=20, label="Label",    color="", extra={"scale": 1, "align": "left"}),
     "Toggle":      dict(w=54,  h=28, label="Toggle",   color="", extra={"value": False}),
-    "Checkbox":    dict(w=120, h=24, label="Checkbox", color="", extra={"value": False}),
-    "Slider":      dict(w=160, h=28, label="Slider",   color="", extra={"min_val": 0, "max_val": 100, "value": 50}),
-    "ProgressBar": dict(w=160, h=20, label="Progress", color="", extra={"value": 60, "show_percent": True}),
-    "Card":        dict(w=200, h=120, label="Card",    color="", extra={"title": "Card"}),
-    "List":        dict(w=180, h=110, label="List",    color="", extra={"items": "Item 1, Item 2, Item 3"}),
-    "Dropdown":    dict(w=150, h=34, label="Dropdown", color="", extra={"options": "Option 1, Option 2, Option 3"}),
-    "Tabs":        dict(w=240, h=36, label="Tabs",     color="", extra={"tabs": "Tab 1, Tab 2, Tab 3"}),
-    "Chart":       dict(w=180, h=100, label="Chart",   color="", extra={"mode": "line"}),
+    "Checkbox":    dict(w=120, h=24, label="Checkbox", color="", extra={"value": False, "size": 22}),
+    "Slider":      dict(w=160, h=28, label="Slider",   color="", extra={"min_val": 0, "max_val": 100, "value": 50, "step": 1}),
+    "ProgressBar": dict(w=160, h=20, label="Progress", color="", extra={"value": 60, "min_val": 0, "max_val": 100, "show_percent": True, "radius": 6}),
+    "Card":        dict(w=200, h=120, label="Card",    color="", extra={"radius": 10, "border": ""}),
+    "List":        dict(w=180, h=110, label="List",    color="", extra={"items": "Item 1, Item 2, Item 3", "item_h": 30}),
+    "Dropdown":    dict(w=150, h=34, label="Dropdown", color="", extra={"options": "Option 1, Option 2, Option 3", "selected": 0}),
+    "Tabs":        dict(w=240, h=36, label="Tabs",     color="", extra={"tabs": "Tab 1, Tab 2, Tab 3", "selected": 0}),
+    "Chart":       dict(w=180, h=100, label="Chart",   color="", extra={"data": "20, 45, 30, 75, 60", "mode": "line", "min_val": 0, "max_val": 100}),
     "Divider":     dict(w=200, h=4,  label="Divider",  color="", extra={}),
 }
+
+
+def _parse_items(raw: str) -> list[str]:
+    """Parse newline- or comma-separated widget items into a clean list."""
+    text = str(raw or "")
+    sep = "\n" if "\n" in text else ","
+    items = [part.strip() for part in text.split(sep) if part.strip()]
+    return items
+
+
+def _parse_numbers(raw: str, default: Optional[list[float]] = None) -> list[float]:
+    """Parse comma/newline-separated numeric values for charts."""
+    out: list[float] = []
+    for part in _parse_items(raw):
+        try:
+            v = float(part)
+            out.append(int(v) if v.is_integer() else v)
+        except ValueError:
+            pass
+    return out if out else list(default or [20, 45, 30, 75, 60])
+
+
+_BASE_GEOM_SPECS = [
+    ("attr", "name", "Name", "str", ""),
+    ("attr", "x", "X", "int", 0),
+    ("attr", "y", "Y", "int", 0),
+    ("attr", "w", "Width", "int", 100),
+    ("attr", "h", "Height", "int", 30),
+]
+
+_ACTION_SPECS = [
+    ("attr", "action_type", "Action", "action", "None"),
+    ("attr", "action_arg", "Arg/Msg", "str", ""),
+]
+
+WIDGET_PROP_SPECS = {
+    "Button": [
+        ("attr", "label", "Text", "str", "Button"),
+        ("attr", "color", "Button Color", "color", ""),
+        ("extra", "text_color", "Text Color", "color", ""),
+        ("extra", "scale", "Text Scale", "int", 1),
+        ("extra", "radius", "Corner Radius", "int", 8),
+        *_ACTION_SPECS,
+    ],
+    "Label": [
+        ("attr", "label", "Text", "str", "Label"),
+        ("attr", "color", "Text Color", "color", ""),
+        ("extra", "scale", "Text Scale", "int", 1),
+        ("extra", "align", "Align", "choice:left,center,right", "left"),
+    ],
+    "Toggle": [
+        ("extra", "value", "Initial ON", "bool", False),
+        ("attr", "color", "On Color", "color", ""),
+        *_ACTION_SPECS,
+    ],
+    "Checkbox": [
+        ("attr", "label", "Label", "str", "Checkbox"),
+        ("extra", "value", "Checked", "bool", False),
+        ("extra", "size", "Box Size", "int", 22),
+        ("attr", "color", "Accent Color", "color", ""),
+        *_ACTION_SPECS,
+    ],
+    "Slider": [
+        ("extra", "min_val", "Min Value", "int", 0),
+        ("extra", "max_val", "Max Value", "int", 100),
+        ("extra", "value", "Value", "int", 50),
+        ("extra", "step", "Step", "int", 1),
+        ("attr", "color", "Fill Color", "color", ""),
+        *_ACTION_SPECS,
+    ],
+    "ProgressBar": [
+        ("extra", "value", "Value", "int", 60),
+        ("extra", "min_val", "Min Value", "int", 0),
+        ("extra", "max_val", "Max Value", "int", 100),
+        ("extra", "show_percent", "Show %", "bool", True),
+        ("attr", "color", "Bar Color", "color", ""),
+        ("extra", "radius", "Radius", "int", 6),
+    ],
+    "Card": [
+        ("attr", "label", "Title", "str", "Card"),
+        ("attr", "color", "Bg Color", "color", ""),
+        ("extra", "border", "Border Color", "color", ""),
+        ("extra", "radius", "Corner Radius", "int", 10),
+    ],
+    "List": [
+        ("extra", "items", "Items", "list", "Item 1, Item 2, Item 3"),
+        ("extra", "item_h", "Row Height", "int", 30),
+        *_ACTION_SPECS,
+    ],
+    "Dropdown": [
+        ("extra", "options", "Options", "list", "Option 1, Option 2, Option 3"),
+        ("extra", "selected", "Default Index", "int", 0),
+        *_ACTION_SPECS,
+    ],
+    "Tabs": [
+        ("extra", "tabs", "Tabs", "list", "Tab 1, Tab 2, Tab 3"),
+        ("extra", "selected", "Default Tab", "int", 0),
+        *_ACTION_SPECS,
+    ],
+    "Chart": [
+        ("extra", "data", "Data Points", "list", "20, 45, 30, 75, 60"),
+        ("extra", "mode", "Mode", "choice:line,bar", "line"),
+        ("extra", "min_val", "Min Value", "int", 0),
+        ("extra", "max_val", "Max Value", "int", 100),
+        ("attr", "color", "Line/Bar Color", "color", ""),
+    ],
+    "Divider": [
+        ("attr", "color", "Line Color", "color", ""),
+    ],
+}
+
+
+def _widget_prop_specs(wtype: str) -> list[tuple]:
+    return _BASE_GEOM_SPECS + WIDGET_PROP_SPECS.get(wtype, [])
 
 
 @dataclass
@@ -146,12 +256,14 @@ class UIStudioPanel(ttk.Frame):
         on_send_to_editor: Optional[Callable[[str, str], None]] = None,
         on_repo_changed: Optional[Callable[[], None]] = None,
         device_provider: Optional[Callable[[], object]] = None,
+        blocks_provider: Optional[Callable[[], object]] = None,
     ):
         super().__init__(parent)
         self.repo_root = Path(repo_root)
         self.on_send_to_editor = on_send_to_editor
         self.on_repo_changed = on_repo_changed
         self.device_provider = device_provider
+        self.blocks_provider = blocks_provider
         self.logo_bmp_bytes: Optional[bytes] = None
 
         self.screens: dict[str, StudioScreen] = {
@@ -186,6 +298,7 @@ class UIStudioPanel(ttk.Frame):
 
         self._build_toolbar()
         self._build_notebook()
+        self._populate_inspector()
         self._refresh_elements_tree()
         self._redraw_canvas()
 
@@ -232,22 +345,19 @@ class UIStudioPanel(ttk.Frame):
         ttk.Button(bar, text="Load .zui", command=self._load_design).pack(side="right", padx=2)
         ttk.Button(bar, text="Save .zui", command=self._save_design).pack(side="right", padx=2)
 
-    # ── Main Notebook (Design / Blocks / Generated Code) ──────────────────
+    # ── Main Notebook (Design / Generated Code) ───────────────────────────
     def _build_notebook(self):
         self.nb = ttk.Notebook(self)
         self.nb.grid(row=1, column=0, sticky="nsew", padx=4, pady=(0, 4))
 
         self.design_tab = ttk.Frame(self.nb)
-        self.blocks_tab = ttk.Frame(self.nb)
         self.code_tab = ttk.Frame(self.nb)
 
         self.nb.add(self.design_tab, text="UI Design (480×320)")
-        self.nb.add(self.blocks_tab, text="Blocks (ZenBlocks)")
         self.nb.add(self.code_tab, text="Generated Code (Graphics.py)")
         self.nb.bind("<<NotebookTabChanged>>", self._on_tab_changed)
 
         self._build_design_tab()
-        self._build_blocks_tab()
         self._build_code_tab()
 
     # ── Tab 1: Design Canvas ──────────────────────────────────────────────
@@ -302,6 +412,7 @@ class UIStudioPanel(ttk.Frame):
         self.canvas.bind("<ButtonPress-1>", self._on_canvas_press)
         self.canvas.bind("<B1-Motion>", self._on_canvas_drag)
         self.canvas.bind("<ButtonRelease-1>", self._on_canvas_release)
+        self.canvas.bind("<Double-Button-1>", self._on_canvas_double_click)
         self.canvas.bind("<Delete>", lambda *_: self._delete_selected())
         self.canvas.bind("<Control-z>", lambda *_: self._undo())
         self.canvas.bind("<Control-y>", lambda *_: self._redo())
@@ -333,6 +444,7 @@ class UIStudioPanel(ttk.Frame):
         etsb.grid(row=0, column=1, sticky="ns", pady=4)
         self.elements_tree.configure(yscrollcommand=etsb.set)
         self.elements_tree.bind("<<TreeviewSelect>>", self._on_tree_select)
+        self.elements_tree.bind("<Double-Button-1>", self._on_tree_double_click)
 
         insp_nb = ttk.Notebook(right_side)
         insp_nb.grid(row=1, column=0, sticky="nsew")
@@ -341,63 +453,16 @@ class UIStudioPanel(ttk.Frame):
         screen_tab = ttk.Frame(insp_nb, padding=4)
         insp_nb.add(insp, text="Widget")
         insp_nb.add(screen_tab, text="Screen & Taskbar")
-        insp.columnconfigure(1, weight=1)
+        insp.columnconfigure(0, weight=1)
         screen_tab.columnconfigure(1, weight=1)
 
-        self._prop_vars = {
-            "name": tk.StringVar(),
-            "label": tk.StringVar(),
-            "x": tk.StringVar(),
-            "y": tk.StringVar(),
-            "w": tk.StringVar(),
-            "h": tk.StringVar(),
-            "color": tk.StringVar(),
-            "action_type": tk.StringVar(),
-            "action_arg": tk.StringVar(),
-        }
-
-        rows = [
-            ("Name:", "name"),
-            ("Text/Label:", "label"),
-            ("X:", "x"),
-            ("Y:", "y"),
-            ("Width:", "w"),
-            ("Height:", "h"),
-        ]
-        for r, (lbl, key) in enumerate(rows):
-            ttk.Label(insp, text=lbl).grid(row=r, column=0, sticky="w", padx=6, pady=3)
-            ent = ttk.Entry(insp, textvariable=self._prop_vars[key], width=16)
-            ent.grid(row=r, column=1, sticky="ew", padx=6, pady=3)
-            ent.bind("<Return>", lambda *_: self._apply_properties())
-            ent.bind("<FocusOut>", lambda *_: self._apply_properties())
-
-        # Color picker row
-        r_col = len(rows)
-        ttk.Label(insp, text="Color:").grid(row=r_col, column=0, sticky="w", padx=6, pady=3)
-        col_row = ttk.Frame(insp)
-        col_row.grid(row=r_col, column=1, sticky="ew", padx=6, pady=3)
-        ttk.Entry(col_row, textvariable=self._prop_vars["color"], width=7).pack(side="left", fill="x", expand=True)
-        ttk.Button(col_row, text="Pick", width=4, command=self._pick_color).pack(side="left", padx=(2, 0))
-        ttk.Button(col_row, text="Auto", width=4, command=self._clear_color).pack(side="left", padx=(2, 0))
-
-        # Action row
-        r_act = r_col + 1
-        ttk.Label(insp, text="Action:").grid(row=r_act, column=0, sticky="w", padx=6, pady=3)
-        act_cb = ttk.Combobox(
-            insp, textvariable=self._prop_vars["action_type"],
-            values=["None", "Print", "Callback"], state="readonly", width=14,
-        )
-        act_cb.grid(row=r_act, column=1, sticky="ew", padx=6, pady=3)
-        act_cb.bind("<<ComboboxSelected>>", lambda *_: self._apply_properties())
-
-        ttk.Label(insp, text="Arg/Msg:").grid(row=r_act + 1, column=0, sticky="w", padx=6, pady=3)
-        arg_ent = ttk.Entry(insp, textvariable=self._prop_vars["action_arg"], width=16)
-        arg_ent.grid(row=r_act + 1, column=1, sticky="ew", padx=6, pady=3)
-        arg_ent.bind("<Return>", lambda *_: self._apply_properties())
-        arg_ent.bind("<FocusOut>", lambda *_: self._apply_properties())
+        self._insp_bindings: dict = {}
+        self._insp_form_frame = ttk.Frame(insp)
+        self._insp_form_frame.grid(row=0, column=0, sticky="nsew")
+        self._insp_form_frame.columnconfigure(1, weight=1)
 
         ttk.Button(insp, text="Apply", command=self._apply_properties).grid(
-            row=r_act + 2, column=0, columnspan=2, sticky="ew", padx=6, pady=8
+            row=1, column=0, sticky="ew", padx=6, pady=8
         )
 
         # Screen & Taskbar customization tab
@@ -473,20 +538,7 @@ class UIStudioPanel(ttk.Frame):
         except ValueError:
             return TASKBAR_H
 
-    # ── Tab 2: ZenBlocks Workspace ────────────────────────────────────────
-    def _build_blocks_tab(self):
-        self.blocks_tab.rowconfigure(0, weight=1)
-        self.blocks_tab.columnconfigure(1, weight=1)
-
-        pal_frame = ttk.Frame(self.blocks_tab, width=300)
-        pal_frame.grid(row=0, column=0, sticky="nsew")
-        ws_frame = ttk.Frame(self.blocks_tab)
-        ws_frame.grid(row=0, column=1, sticky="nsew")
-
-        self.block_workspace = WorkspaceController(ws_frame)
-        self.block_palette = PaletteController(pal_frame, self.block_workspace)
-
-    # ── Tab 3: Generated Code Preview ─────────────────────────────────────
+    # ── Tab 2: Generated Code Preview ─────────────────────────────────────
     def _build_code_tab(self):
         self.code_tab.rowconfigure(1, weight=1)
         self.code_tab.columnconfigure(0, weight=1)
@@ -843,64 +895,260 @@ class UIStudioPanel(ttk.Frame):
             self._populate_inspector()
             self._redraw_canvas()
 
+    def _on_tree_double_click(self, event=None):
+        sel = self.elements_tree.selection()
+        if not sel:
+            return
+        w = self._tree_widget_map.get(sel[0])
+        if w is not None:
+            self._select_widget(w)
+            self._redraw_canvas()
+            self._open_widget_popup(w)
+
     def _select_widget(self, w: Optional[StudioWidget]):
         self.selected = w
         self._populate_inspector()
         self._refresh_elements_tree()
 
     def _populate_inspector(self):
-        w = self.selected
-        if not w:
-            for v in self._prop_vars.values():
-                v.set("")
-            return
-        self._prop_vars["name"].set(w.name)
-        self._prop_vars["label"].set(w.label)
-        self._prop_vars["x"].set(str(w.x))
-        self._prop_vars["y"].set(str(w.y))
-        self._prop_vars["w"].set(str(w.w))
-        self._prop_vars["h"].set(str(w.h))
-        self._prop_vars["color"].set(w.color)
-        self._prop_vars["action_type"].set(w.action_type)
-        self._prop_vars["action_arg"].set(w.action_arg)
+        self._insp_bindings = self._build_prop_form(
+            self._insp_form_frame, self.selected, on_change=self._apply_properties
+        )
+
+    def _build_prop_form(
+        self,
+        parent: ttk.Frame,
+        w: Optional[StudioWidget],
+        on_change: Optional[Callable[[], None]] = None,
+    ) -> dict:
+        """Build a widget-specific property form (no generic one-size-fits-all fields)."""
+        for child in parent.winfo_children():
+            child.destroy()
+
+        bindings: dict[tuple[str, str], tuple[tk.Variable, str]] = {}
+        if w is None:
+            ttk.Label(parent, text="Select a widget on the canvas\n(or double-tap to edit).").grid(
+                row=0, column=0, columnspan=2, sticky="w", padx=6, pady=12
+            )
+            return bindings
+
+        specs = _widget_prop_specs(w.type)
+        for r, (source, key, label, ftype, default) in enumerate(specs):
+            val = getattr(w, key, default) if source == "attr" else w.extra.get(key, default)
+
+            if ftype == "bool":
+                var = tk.BooleanVar(value=bool(val))
+                bindings[(source, key)] = (var, ftype)
+                ttk.Checkbutton(
+                    parent, text=label, variable=var,
+                    command=on_change if on_change else None,
+                ).grid(row=r, column=0, columnspan=2, sticky="w", padx=6, pady=3)
+                continue
+
+            ttk.Label(parent, text=f"{label}:").grid(row=r, column=0, sticky="w", padx=6, pady=3)
+
+            if ftype == "action":
+                var = tk.StringVar(value=str(val))
+                bindings[(source, key)] = (var, ftype)
+                cb = ttk.Combobox(
+                    parent, textvariable=var,
+                    values=["None", "Print", "Callback"], state="readonly", width=14,
+                )
+                cb.grid(row=r, column=1, sticky="ew", padx=6, pady=3)
+                if on_change:
+                    cb.bind("<<ComboboxSelected>>", lambda *_: on_change())
+            elif ftype.startswith("choice:"):
+                choices = ftype.split(":", 1)[1].split(",")
+                var = tk.StringVar(value=str(val))
+                bindings[(source, key)] = (var, ftype)
+                cb = ttk.Combobox(parent, textvariable=var, values=choices, state="readonly", width=14)
+                cb.grid(row=r, column=1, sticky="ew", padx=6, pady=3)
+                if on_change:
+                    cb.bind("<<ComboboxSelected>>", lambda *_: on_change())
+            elif ftype == "list":
+                var = tk.StringVar(value=str(val))
+                bindings[(source, key)] = (var, ftype)
+                box = ttk.Frame(parent)
+                box.grid(row=r, column=1, sticky="ew", padx=6, pady=3)
+                ent = ttk.Entry(box, textvariable=var, width=11)
+                ent.pack(side="left", fill="x", expand=True)
+                if on_change:
+                    ent.bind("<Return>", lambda *_: on_change())
+                    ent.bind("<FocusOut>", lambda *_: on_change())
+                ttk.Button(
+                    box, text="Edit...", width=6,
+                    command=lambda lbl=label, v=var, cb=on_change, p=parent: self._edit_multiline_extra(lbl, v, cb, p),
+                ).pack(side="left", padx=(2, 0))
+            elif ftype == "color":
+                var = tk.StringVar(value=str(val))
+                bindings[(source, key)] = (var, ftype)
+                box = ttk.Frame(parent)
+                box.grid(row=r, column=1, sticky="ew", padx=6, pady=3)
+                ent = ttk.Entry(box, textvariable=var, width=7)
+                ent.pack(side="left", fill="x", expand=True)
+                if on_change:
+                    ent.bind("<Return>", lambda *_: on_change())
+                    ent.bind("<FocusOut>", lambda *_: on_change())
+                ttk.Button(
+                    box, text="Pick", width=4,
+                    command=lambda v=var, cb=on_change, p=parent: self._pick_extra_color(v, cb, p),
+                ).pack(side="left", padx=(2, 0))
+                ttk.Button(
+                    box, text="Auto", width=4,
+                    command=lambda v=var, cb=on_change: (v.set(""), cb() if cb else None),
+                ).pack(side="left", padx=(2, 0))
+            else:
+                var = tk.StringVar(value=str(val))
+                bindings[(source, key)] = (var, ftype)
+                ent = ttk.Entry(parent, textvariable=var, width=16)
+                ent.grid(row=r, column=1, sticky="ew", padx=6, pady=3)
+                if on_change:
+                    ent.bind("<Return>", lambda *_: on_change())
+                    ent.bind("<FocusOut>", lambda *_: on_change())
+
+        return bindings
+
+    def _pick_extra_color(self, var: tk.StringVar, on_change=None, parent_widget=None):
+        _, hex_col = colorchooser.askcolor(
+            color=var.get() or "#0a84ff",
+            parent=parent_widget or self,
+        )
+        if hex_col:
+            var.set(hex_col)
+            if on_change:
+                on_change()
+
+    def _edit_multiline_extra(self, label: str, var: tk.StringVar, on_change=None, parent_widget=None):
+        dlg = tk.Toplevel(parent_widget or self)
+        dlg.title(f"Edit {label}")
+        dlg.geometry("340x320")
+        dlg.transient((parent_widget or self).winfo_toplevel())
+        dlg.grab_set()
+
+        ttk.Label(dlg, text=f"Enter one item per line for {label}:", padding=(10, 8, 10, 4)).pack(anchor="w")
+        txt = tk.Text(dlg, font=("Consolas", 10), wrap="word")
+        txt.pack(fill="both", expand=True, padx=10, pady=4)
+        items = _parse_items(var.get())
+        txt.insert("1.0", "\n".join(items))
+        txt.focus_set()
+
+        btns = ttk.Frame(dlg, padding=(10, 6, 10, 10))
+        btns.pack(fill="x")
+
+        def save_and_close():
+            lines = [ln.strip() for ln in txt.get("1.0", "end-1c").splitlines() if ln.strip()]
+            var.set(", ".join(lines))
+            dlg.destroy()
+            if on_change:
+                on_change()
+
+        ttk.Button(btns, text="Cancel", command=dlg.destroy).pack(side="right", padx=(4, 0))
+        ttk.Button(btns, text="OK", style="Accent.TButton", command=save_and_close).pack(side="right")
+
+    def _apply_prop_bindings(self, w: StudioWidget, bindings: dict):
+        sw, sh = self._screen_dims()
+        for (source, key), (var, ftype) in bindings.items():
+            raw = var.get()
+            if source == "attr":
+                if key == "name":
+                    w.name = _safe_ident(str(raw), w.type.lower())
+                elif key in ("x", "y", "w", "h"):
+                    try:
+                        val = int(float(str(raw).strip()))
+                        if key == "x":
+                            w.x = max(0, min(sw - 10, val))
+                        elif key == "y":
+                            w.y = max(0, min(sh - 10, val))
+                        elif key == "w":
+                            w.w = max(10, min(sw, val))
+                        elif key == "h":
+                            w.h = max(4, min(sh, val))
+                    except ValueError:
+                        pass
+                elif key == "action_type":
+                    w.action_type = str(raw).strip() or "None"
+                else:
+                    setattr(w, key, str(raw).strip() if key == "color" else str(raw))
+            else:
+                if ftype == "bool":
+                    w.extra[key] = bool(raw)
+                elif ftype == "int":
+                    try:
+                        w.extra[key] = int(float(str(raw).strip()))
+                    except ValueError:
+                        pass
+                else:
+                    w.extra[key] = str(raw).strip()
 
     def _apply_properties(self):
         w = self.selected
-        if not w:
+        if not w or not self._insp_bindings:
             return
-        w.name = _safe_ident(self._prop_vars["name"].get(), w.type.lower())
-        w.label = self._prop_vars["label"].get()
-        try:
-            w.x = max(0, min(SCREEN_W - 10, int(self._prop_vars["x"].get())))
-            w.y = max(0, min(SCREEN_H - 10, int(self._prop_vars["y"].get())))
-            w.w = max(10, min(SCREEN_W, int(self._prop_vars["w"].get())))
-            w.h = max(4, min(SCREEN_H, int(self._prop_vars["h"].get())))
-        except ValueError:
-            pass
-        w.color = self._prop_vars["color"].get().strip()
-        w.action_type = self._prop_vars["action_type"].get() or "None"
-        w.action_arg = self._prop_vars["action_arg"].get()
+        self._apply_prop_bindings(w, self._insp_bindings)
+        self._refresh_elements_tree()
         self._sync_blocks_palette()
         self._redraw_canvas()
 
-    def _pick_color(self):
-        if not self.selected:
-            return
-        _, hex_col = colorchooser.askcolor(color=self.selected.color or "#0a84ff", parent=self)
-        if hex_col:
-            self._prop_vars["color"].set(hex_col)
-            self._apply_properties()
+    def _open_widget_popup(self, w: StudioWidget):
+        """Open a modal popup showing the widget's current tailored properties."""
+        dlg = tk.Toplevel(self)
+        dlg.title(f"{w.type} Properties — {w.name}")
+        dlg.transient(self.winfo_toplevel())
+        dlg.grab_set()
 
-    def _clear_color(self):
-        if not self.selected:
-            return
-        self._prop_vars["color"].set("")
-        self._apply_properties()
+        header = ttk.Frame(dlg, padding=(12, 10, 12, 4))
+        header.pack(fill="x", side="top")
+        ttk.Label(
+            header, text=f"{w.type}: {w.name}",
+            font=("Segoe UI", 11, "bold"),
+        ).pack(side="left")
+
+        btns = ttk.Frame(dlg, padding=(12, 8, 12, 12))
+        btns.pack(fill="x", side="bottom")
+
+        body = ttk.Frame(dlg, padding=(10, 6))
+        body.pack(fill="both", expand=True)
+        body.columnconfigure(1, weight=1)
+
+        popup_bindings = self._build_prop_form(body, w, on_change=None)
+
+        def apply_only():
+            self._apply_prop_bindings(w, popup_bindings)
+            self._populate_inspector()
+            self._refresh_elements_tree()
+            self._sync_blocks_palette()
+            self._redraw_canvas()
+
+        def ok_close():
+            apply_only()
+            dlg.destroy()
+
+        ttk.Button(btns, text="Cancel", command=dlg.destroy).pack(side="right", padx=(4, 0))
+        ttk.Button(btns, text="Apply", command=apply_only).pack(side="right", padx=(4, 0))
+        ttk.Button(btns, text="OK", style="Accent.TButton", command=ok_close).pack(side="right")
+        dlg.bind("<Return>", lambda *_: ok_close())
+        dlg.bind("<Escape>", lambda *_: dlg.destroy())
+
+        dlg.update_idletasks()
+        req_w = max(380, dlg.winfo_reqwidth() + 16)
+        req_h = dlg.winfo_reqheight() + 12
+        dlg.minsize(req_w, req_h)
+        dlg.geometry(f"{req_w}x{req_h}")
+
+    def _on_canvas_double_click(self, event):
+        lx = int(round(event.x / self._scale))
+        ly = int(round(event.y / self._scale))
+        w, _mode = self._hit_test(lx, ly)
+        self._drag_state = None
+        if w is not None:
+            self._select_widget(w)
+            self._redraw_canvas()
+            self._open_widget_popup(w)
 
     def _sync_blocks_palette(self):
-        ComponentBlockFactory.register_all_widgets(self.widgets)
-        if self.block_palette.active_category == "UI Components":
-            self.block_palette.refresh_blocks()
+        bp = self.blocks_provider() if self.blocks_provider else None
+        if bp is not None:
+            bp.sync_widgets(self.widgets)
 
     # ── Canvas Rendering & Drag/Resize ────────────────────────────────────
     def _s(self, val: float) -> float:
@@ -948,56 +1196,130 @@ class UIStudioPanel(ttk.Frame):
         x, y, ww, hh = w.x * s, w.y * s, w.w * s, w.h * s
         col = w.color if _hex_to_rgb_tuple(w.color) else None
         fs = max(8, int(8 * s))
+        ex = w.extra or {}
 
         if w.type == "Button":
             fill = col or t["accent"]
+            tcol = ex.get("text_color", "")
+            fg = tcol if _hex_to_rgb_tuple(tcol) else "#ffffff"
+            sc = max(1, int(ex.get("scale", 1) or 1))
             c.create_rectangle(x, y, x + ww, y + hh, fill=fill, outline=t["border"])
-            c.create_text(x + ww / 2, y + hh / 2, text=w.label, fill="#ffffff", font=("Consolas", fs, "bold"))
+            c.create_text(x + ww / 2, y + hh / 2, text=w.label, fill=fg, font=("Consolas", fs * sc, "bold"))
         elif w.type == "Label":
-            c.create_text(x + 2 * s, y + hh / 2, text=w.label, fill=col or t["text"], anchor="w", font=("Consolas", fs))
+            sc = max(1, int(ex.get("scale", 1) or 1))
+            align = ex.get("align", "left")
+            if align == "center":
+                tx, anc = x + ww / 2, "center"
+            elif align == "right":
+                tx, anc = x + ww - 2 * s, "e"
+            else:
+                tx, anc = x + 2 * s, "w"
+            c.create_text(tx, y + hh / 2, text=w.label, fill=col or t["text"], anchor=anc, font=("Consolas", fs * sc))
         elif w.type == "Toggle":
-            fill = col or t["surface_alt"]
+            val = bool(ex.get("value", False))
+            fill = (col or t["success"]) if val else t["surface_alt"]
             c.create_rectangle(x, y, x + ww, y + hh, fill=fill, outline=t["border"])
             r = min(ww, hh) / 2 - 2 * s
-            c.create_oval(x + 4 * s, y + hh / 2 - r, x + 4 * s + 2 * r, y + hh / 2 + r, fill="#ffffff", outline="")
+            kx = (x + ww - 4 * s - r) if val else (x + 4 * s + r)
+            c.create_oval(kx - r, y + hh / 2 - r, kx + r, y + hh / 2 + r, fill="#ffffff", outline="")
         elif w.type == "Checkbox":
-            bs = min(22 * s, hh)
-            c.create_rectangle(x, y, x + bs, y + bs, fill=t["surface"], outline=col or t["border"])
+            val = bool(ex.get("value", False))
+            bs = min(int(ex.get("size", 22) or 22) * s, hh)
+            box_fill = (col or t["accent"]) if val else t["surface"]
+            c.create_rectangle(x, y, x + bs, y + bs, fill=box_fill, outline=col or t["border"])
+            if val:
+                c.create_line(x + bs * 0.25, y + bs * 0.5, x + bs * 0.42, y + bs * 0.75,
+                              x + bs * 0.78, y + bs * 0.25, fill="#ffffff", width=max(2, int(2 * s)))
             c.create_text(x + bs + 8 * s, y + hh / 2, text=w.label, fill=t["text"], anchor="w", font=("Consolas", fs))
         elif w.type == "Slider":
-            c.create_rectangle(x, y + hh / 3, x + ww, y + 2 * hh / 3, fill=t["surface_alt"], outline="")
-            c.create_rectangle(x, y + hh / 3, x + ww / 2, y + 2 * hh / 3, fill=col or t["accent"], outline="")
-            kr = 8 * s
-            c.create_oval(x + ww / 2 - kr, y + hh / 2 - kr, x + ww / 2 + kr, y + hh / 2 + kr, fill="#ffffff", outline=t["border"])
+            mn = float(ex.get("min_val", 0))
+            mx = float(ex.get("max_val", 100))
+            if mx <= mn:
+                mx = mn + 1
+            val = max(mn, min(mx, float(ex.get("value", 50))))
+            ratio = (val - mn) / (mx - mn)
+            if ww >= hh:
+                c.create_rectangle(x, y + hh / 3, x + ww, y + 2 * hh / 3, fill=t["surface_alt"], outline="")
+                c.create_rectangle(x, y + hh / 3, x + ww * ratio, y + 2 * hh / 3, fill=col or t["accent"], outline="")
+                kr = 8 * s
+                kx = x + ww * ratio
+                c.create_oval(kx - kr, y + hh / 2 - kr, kx + kr, y + hh / 2 + kr, fill="#ffffff", outline=t["border"])
+            else:
+                c.create_rectangle(x + ww / 3, y, x + 2 * ww / 3, y + hh, fill=t["surface_alt"], outline="")
+                fh = hh * ratio
+                c.create_rectangle(x + ww / 3, y + hh - fh, x + 2 * ww / 3, y + hh, fill=col or t["accent"], outline="")
+                kr = 8 * s
+                ky = y + hh - fh
+                c.create_oval(x + ww / 2 - kr, ky - kr, x + ww / 2 + kr, ky + kr, fill="#ffffff", outline=t["border"])
         elif w.type == "ProgressBar":
+            mn = float(ex.get("min_val", 0))
+            mx = float(ex.get("max_val", 100))
+            if mx <= mn:
+                mx = mn + 1
+            val = max(mn, min(mx, float(ex.get("value", 60))))
+            ratio = (val - mn) / (mx - mn)
             c.create_rectangle(x, y, x + ww, y + hh, fill=t["surface_alt"], outline=t["border"])
-            c.create_rectangle(x, y, x + ww * 0.6, y + hh, fill=col or t["success"], outline="")
-            c.create_text(x + ww / 2, y + hh / 2, text="60%", fill=t["text"], font=("Consolas", max(7, fs - 1)))
+            if ratio > 0:
+                c.create_rectangle(x, y, x + ww * ratio, y + hh, fill=col or t["success"], outline="")
+            if ex.get("show_percent", True):
+                c.create_text(x + ww / 2, y + hh / 2, text=f"{int(round(ratio * 100))}%",
+                              fill=t["text"], font=("Consolas", max(7, fs - 1)))
         elif w.type == "Card":
-            c.create_rectangle(x, y, x + ww, y + hh, fill=col or t["surface"], outline=t["border"])
+            bcol = ex.get("border", "")
+            outline = bcol if _hex_to_rgb_tuple(bcol) else t["border"]
+            c.create_rectangle(x, y, x + ww, y + hh, fill=col or t["surface"], outline=outline)
             c.create_text(x + 8 * s, y + 10 * s, text=w.label or "Card", fill=t["text"], anchor="w", font=("Consolas", fs, "bold"))
-            c.create_line(x + 6 * s, y + 22 * s, x + ww - 6 * s, y + 22 * s, fill=t["border"])
+            c.create_line(x + 6 * s, y + 22 * s, x + ww - 6 * s, y + 22 * s, fill=outline)
         elif w.type == "List":
+            items = _parse_items(ex.get("items", "Item 1, Item 2, Item 3")) or ["(empty)"]
+            item_h = max(12, int(ex.get("item_h", 30) or 30))
             c.create_rectangle(x, y, x + ww, y + hh, fill=t["surface"], outline=t["border"])
-            for i, item in enumerate(["Item 1", "Item 2", "Item 3"]):
-                iy = y + (6 + i * 24) * s
-                if iy + 18 * s < y + hh:
-                    c.create_text(x + 8 * s, iy + 8 * s, text=item, fill=t["text"], anchor="w", font=("Consolas", fs))
+            for i, item in enumerate(items):
+                iy = y + (4 + i * item_h) * s
+                if iy + 12 * s < y + hh:
+                    c.create_text(x + 8 * s, iy + (item_h * s) / 2 - 2 * s, text=item, fill=t["text"], anchor="w", font=("Consolas", fs))
         elif w.type == "Dropdown":
+            opts = _parse_items(ex.get("options", "Option 1, Option 2, Option 3")) or ["Option 1"]
+            sel_idx = max(0, min(len(opts) - 1, int(ex.get("selected", 0) or 0)))
             c.create_rectangle(x, y, x + ww, y + hh, fill=t["surface_alt"], outline=t["border"])
-            c.create_text(x + 10 * s, y + hh / 2, text="Option 1", fill=t["text"], anchor="w", font=("Consolas", fs))
+            c.create_text(x + 10 * s, y + hh / 2, text=opts[sel_idx], fill=t["text"], anchor="w", font=("Consolas", fs))
             c.create_text(x + ww - 14 * s, y + hh / 2, text="▼", fill=t["text"], font=("Consolas", max(7, fs - 1)))
         elif w.type == "Tabs":
+            tabs = _parse_items(ex.get("tabs", "Tab 1, Tab 2, Tab 3")) or ["Tab 1", "Tab 2"]
+            sel_idx = max(0, min(len(tabs) - 1, int(ex.get("selected", 0) or 0)))
             c.create_rectangle(x, y, x + ww, y + hh, fill=t["surface"], outline=t["border"])
-            tw = ww / 3
-            c.create_rectangle(x + 2 * s, y + 2 * s, x + tw - 2 * s, y + hh - 2 * s, fill=col or t["accent"], outline="")
-            for i, name in enumerate(["Tab 1", "Tab 2", "Tab 3"]):
+            tw = ww / max(1, len(tabs))
+            c.create_rectangle(x + sel_idx * tw + 2 * s, y + 2 * s,
+                               x + (sel_idx + 1) * tw - 2 * s, y + hh - 2 * s,
+                               fill=col or t["accent"], outline="")
+            for i, name in enumerate(tabs):
                 c.create_text(x + i * tw + tw / 2, y + hh / 2, text=name,
-                              fill="#ffffff" if i == 0 else t["text_muted"], font=("Consolas", max(7, fs - 1)))
+                              fill="#ffffff" if i == sel_idx else t["text_muted"], font=("Consolas", max(7, fs - 1)))
         elif w.type == "Chart":
             c.create_rectangle(x, y, x + ww, y + hh, fill=t["surface"], outline=t["border"])
-            pts = [x + 6 * s, y + hh - 16 * s, x + ww / 3, y + hh / 2, x + 2 * ww / 3, y + hh / 3, x + ww - 6 * s, y + 14 * s]
-            c.create_line(*pts, fill=col or t["accent"], width=max(2, int(2 * s)))
+            data = _parse_numbers(ex.get("data", "20, 45, 30, 75, 60"))
+            mn = float(ex.get("min_val", 0))
+            mx = float(ex.get("max_val", 100))
+            if mx <= mn:
+                mx = mn + 1
+            mode = ex.get("mode", "line")
+            n = len(data)
+            if mode == "bar" and n > 0:
+                bw = max(3 * s, (ww - 8 * s) / n)
+                for i, v in enumerate(data):
+                    r = max(0.0, min(1.0, (v - mn) / (mx - mn)))
+                    bh = max(1, (hh - 8 * s) * r)
+                    bx = x + 4 * s + i * bw
+                    c.create_rectangle(bx, y + hh - 4 * s - bh, bx + max(2, bw - 2 * s), y + hh - 4 * s,
+                                       fill=col or t["accent"], outline="")
+            elif n >= 2:
+                pts = []
+                for i, v in enumerate(data):
+                    r = max(0.0, min(1.0, (v - mn) / (mx - mn)))
+                    px = x + 6 * s + i * (ww - 12 * s) / (n - 1)
+                    py = y + hh - 6 * s - r * (hh - 12 * s)
+                    pts.extend([px, py])
+                c.create_line(*pts, fill=col or t["accent"], width=max(2, int(2 * s)))
         elif w.type == "Divider":
             c.create_line(x, y + hh / 2, x + ww, y + hh / 2, fill=col or t["border"], width=max(2, int(2 * s)))
 
@@ -1113,7 +1435,8 @@ class UIStudioPanel(ttk.Frame):
             "",
         ]
 
-        block_code = CodeGenerator.generate(self.block_workspace.graph).strip()
+        bp = self.blocks_provider() if self.blocks_provider else None
+        block_code = bp.get_generated_code() if bp is not None else ""
         if block_code:
             lines.append("# --- ZenBlocks Logic ---")
             lines.append(block_code)
@@ -1171,47 +1494,100 @@ class UIStudioPanel(ttk.Frame):
                 vname = _safe_ident(w.name)
                 ce = _color_expr(w.color)
                 h = handlers.get((sname, w.name), "None")
+                ex = w.extra or {}
 
                 if w.type == "Button":
-                    c_arg = f", color={ce}" if ce else ""
-                    lines.append(f"    {vname} = gfx.UIButton(lcd, {w.x}, {w.y}, {w.w}, {w.h}, {w.label!r}, action={h}{c_arg})")
+                    opts = [f", color={ce}"] if ce else []
+                    tce = _color_expr(str(ex.get("text_color", "")))
+                    if tce:
+                        opts.append(f", text_color={tce}")
+                    rad = int(ex.get("radius", 8) or 8)
+                    if rad != 8:
+                        opts.append(f", radius={rad}")
+                    sc = int(ex.get("scale", 1) or 1)
+                    if sc != 1:
+                        opts.append(f", scale={sc}")
+                    lines.append(f"    {vname} = gfx.UIButton(lcd, {w.x}, {w.y}, {w.w}, {w.h}, {w.label!r}, action={h}{''.join(opts)})")
                     lines.append(f"    scr.add({vname})")
                 elif w.type == "Label":
-                    c_arg = f", color={ce}" if ce else ""
-                    lines.append(f"    {vname} = gfx.UILabel(lcd, {w.x}, {w.y}, {w.label!r}{c_arg})")
+                    opts = [f", color={ce}"] if ce else []
+                    sc = int(ex.get("scale", 1) or 1)
+                    if sc != 1:
+                        opts.append(f", scale={sc}")
+                    al = ex.get("align", "left")
+                    if al and al != "left":
+                        opts.append(f", align={al!r}")
+                    lines.append(f"    {vname} = gfx.UILabel(lcd, {w.x}, {w.y}, {w.label!r}{''.join(opts)})")
                     lines.append(f"    scr.add({vname})")
                 elif w.type == "Toggle":
-                    c_arg = f", on_color={ce}" if ce else ""
-                    lines.append(f"    {vname} = gfx.UIToggle(lcd, {w.x}, {w.y}, {w.w}, {w.h}, onchange={h}{c_arg})")
+                    opts = [f", value={bool(ex.get('value', False))}"] if ex.get("value") else []
+                    if ce:
+                        opts.append(f", on_color={ce}")
+                    lines.append(f"    {vname} = gfx.UIToggle(lcd, {w.x}, {w.y}, {w.w}, {w.h}, onchange={h}{''.join(opts)})")
                     lines.append(f"    scr.add({vname})")
                 elif w.type == "Checkbox":
-                    c_arg = f", color={ce}" if ce else ""
-                    lines.append(f"    {vname} = gfx.UICheckbox(lcd, {w.x}, {w.y}, {w.label!r}, onchange={h}{c_arg})")
+                    opts = [f", value={bool(ex.get('value', False))}"] if ex.get("value") else []
+                    sz = int(ex.get("size", 22) or 22)
+                    if sz != 22:
+                        opts.append(f", size={sz}")
+                    if ce:
+                        opts.append(f", color={ce}")
+                    lines.append(f"    {vname} = gfx.UICheckbox(lcd, {w.x}, {w.y}, {w.label!r}, onchange={h}{''.join(opts)})")
                     lines.append(f"    scr.add({vname})")
                 elif w.type == "Slider":
+                    mn = int(ex.get("min_val", 0))
+                    mx = int(ex.get("max_val", 100))
+                    val = int(ex.get("value", 50))
+                    step = int(ex.get("step", 1) or 1)
                     c_arg = f", color={ce}" if ce else ""
-                    lines.append(f"    {vname} = gfx.UISlider(lcd, {w.x}, {w.y}, {w.w}, {w.h}, onchange={h}{c_arg})")
+                    s_arg = f", step={step}" if step != 1 else ""
+                    lines.append(f"    {vname} = gfx.UISlider(lcd, {w.x}, {w.y}, {w.w}, {w.h}, min_val={mn}, max_val={mx}, value={val}, onchange={h}{c_arg}{s_arg})")
                     lines.append(f"    scr.add({vname})")
                 elif w.type == "ProgressBar":
+                    mn = int(ex.get("min_val", 0))
+                    mx = int(ex.get("max_val", 100))
+                    val = int(ex.get("value", 60))
+                    sp = bool(ex.get("show_percent", True))
+                    rad = int(ex.get("radius", 6) or 6)
                     c_arg = f", color={ce}" if ce else ""
-                    lines.append(f"    {vname} = gfx.UIProgressBar(lcd, {w.x}, {w.y}, {w.w}, {w.h}, value=60, show_percent=True{c_arg})")
+                    r_arg = f", radius={rad}" if rad != 6 else ""
+                    lines.append(f"    {vname} = gfx.UIProgressBar(lcd, {w.x}, {w.y}, {w.w}, {w.h}, value={val}, min_val={mn}, max_val={mx}, show_percent={sp}{c_arg}{r_arg})")
                     lines.append(f"    scr.add({vname})")
                 elif w.type == "Card":
-                    c_arg = f", bg={ce}" if ce else ""
-                    lines.append(f"    {vname} = gfx.UICard(lcd, {w.x}, {w.y}, {w.w}, {w.h}, title={w.label!r}{c_arg})")
+                    opts = [f", bg={ce}"] if ce else []
+                    bce = _color_expr(str(ex.get("border", "")))
+                    if bce:
+                        opts.append(f", border={bce}")
+                    rad = int(ex.get("radius", 10) or 10)
+                    if rad != 10:
+                        opts.append(f", radius={rad}")
+                    lines.append(f"    {vname} = gfx.UICard(lcd, {w.x}, {w.y}, {w.w}, {w.h}, title={w.label!r}{''.join(opts)})")
                     lines.append(f"    scr.add({vname})")
                 elif w.type == "List":
-                    lines.append(f"    {vname} = gfx.UIList(lcd, {w.x}, {w.y}, {w.w}, {w.h}, items=['Item 1', 'Item 2', 'Item 3'], onselect={h})")
+                    items = _parse_items(ex.get("items", "Item 1, Item 2, Item 3")) or ["Item 1"]
+                    item_h = max(12, int(ex.get("item_h", 30) or 30))
+                    ih_arg = f", item_h={item_h}" if item_h != 30 else ""
+                    lines.append(f"    {vname} = gfx.UIList(lcd, {w.x}, {w.y}, {w.w}, {w.h}, items={items!r}, onselect={h}{ih_arg})")
                     lines.append(f"    scr.add({vname})")
                 elif w.type == "Dropdown":
-                    lines.append(f"    {vname} = gfx.UIDropdown(lcd, {w.x}, {w.y}, {w.w}, {w.h}, options=['Option 1', 'Option 2', 'Option 3'], onchange={h})")
+                    opts = _parse_items(ex.get("options", "Option 1, Option 2, Option 3")) or ["Option 1"]
+                    sel = max(0, min(len(opts) - 1, int(ex.get("selected", 0) or 0)))
+                    s_arg = f", selected={sel}" if sel != 0 else ""
+                    lines.append(f"    {vname} = gfx.UIDropdown(lcd, {w.x}, {w.y}, {w.w}, {w.h}, options={opts!r}{s_arg}, onchange={h})")
                     lines.append(f"    scr.add({vname})")
                 elif w.type == "Tabs":
-                    lines.append(f"    {vname} = gfx.UITabs(lcd, {w.x}, {w.y}, {w.w}, {w.h}, tabs=['Tab 1', 'Tab 2', 'Tab 3'], onchange={h})")
+                    tabs = _parse_items(ex.get("tabs", "Tab 1, Tab 2, Tab 3")) or ["Tab 1", "Tab 2"]
+                    sel = max(0, min(len(tabs) - 1, int(ex.get("selected", 0) or 0)))
+                    s_arg = f", selected={sel}" if sel != 0 else ""
+                    lines.append(f"    {vname} = gfx.UITabs(lcd, {w.x}, {w.y}, {w.w}, {w.h}, tabs={tabs!r}{s_arg}, onchange={h})")
                     lines.append(f"    scr.add({vname})")
                 elif w.type == "Chart":
+                    data = _parse_numbers(ex.get("data", "20, 45, 30, 75, 60"))
+                    mn = int(ex.get("min_val", 0))
+                    mx = int(ex.get("max_val", 100))
+                    mode = ex.get("mode", "line")
                     c_arg = f", color={ce}" if ce else ""
-                    lines.append(f"    {vname} = gfx.UIChart(lcd, {w.x}, {w.y}, {w.w}, {w.h}, data=[20, 45, 30, 75, 60]{c_arg})")
+                    lines.append(f"    {vname} = gfx.UIChart(lcd, {w.x}, {w.y}, {w.w}, {w.h}, data={data!r}, min_val={mn}, max_val={mx}, mode={mode!r}{c_arg})")
                     lines.append(f"    scr.add({vname})")
                 elif w.type == "Divider":
                     col = ce or 'gfx.theme("border")'

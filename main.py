@@ -300,7 +300,8 @@ class ZenoIDE(tk.Tk):
         console_cwd = str(self.layout.port_dir) if self.layout.port_dir.is_dir() else str(Path.home())
         self.console_panel = ConsolePanel(self._center_paned, cwd=console_cwd, firmware_manager=self.firmware_manager, layout=self.layout)
         self._center_paned.add(self.console_panel, weight=1)
-        self.after(250, self._set_default_sashes)
+        self._osbuilder_sash_done = False
+        self.level_notebook.bind("<<NotebookTabChanged>>", self._on_level_tab_changed)
 
         # Right: Tabbed tool panels (hidden by default; opened on user request)
         self._right_frame = ttk.Frame(self._osbuilder_paned, width=420)
@@ -337,11 +338,16 @@ class ZenoIDE(tk.Tk):
         )
         self.status_bar.pack(fill="x", side="bottom")
 
+    def _on_level_tab_changed(self, event=None):
+        if not self._osbuilder_sash_done and self.level_notebook.select() == str(self.osbuilder_frame):
+            self.after(50, self._set_default_sashes)
+
     def _set_default_sashes(self):
         try:
-            h = self.winfo_height()
-            if h > 300:
-                self._center_paned.sashpos(0, int(h * 0.62))
+            ph = self._center_paned.winfo_height()
+            if ph > 200:
+                self._center_paned.sashpos(0, int(ph * 0.65))
+                self._osbuilder_sash_done = True
         except Exception:
             pass
 

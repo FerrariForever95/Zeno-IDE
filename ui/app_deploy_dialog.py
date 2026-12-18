@@ -10,7 +10,7 @@ Creates /SYSTEM32/APPS/<AppName>/:
 import io
 import threading
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox
+from tkinter import ttk, filedialog, messagebox, simpledialog
 from pathlib import Path
 from typing import Optional, Callable
 
@@ -51,6 +51,7 @@ class AppDeployDialog(tk.Toplevel):
         self.perms_var = tk.StringVar(value=DEFAULT_PERMISSIONS)
         self.port_var = tk.StringVar(value=self.device.port or list_serial_ports()[0])
         self.baud_var = tk.StringVar(value=str(self.device.baud or 115200))
+        self.super_pw_var = tk.StringVar(value="")
         self.register_var = tk.BooleanVar(value=True)
         self.reset_var = tk.BooleanVar(value=False)
 
@@ -101,13 +102,19 @@ class AppDeployDialog(tk.Toplevel):
         ttk.Label(row0, text=status_txt).pack(side="right")
 
         ttk.Checkbutton(
-            dev_box, text="Run pkg scan / checkapps / pkg trust <AppName> after upload",
+            dev_box, text="Run super -> pkg scan / checkapps / pkg trust <AppName> after upload",
             variable=self.register_var,
-        ).grid(row=1, column=0, sticky="w", pady=(6, 0))
+        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 0))
+
+        pw_row = ttk.Frame(dev_box)
+        pw_row.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+        ttk.Label(pw_row, text="Super Password (root):").pack(side="left")
+        ttk.Entry(pw_row, textvariable=self.super_pw_var, show="*", width=22).pack(side="left", padx=6)
+
         ttk.Checkbutton(
             dev_box, text="Soft reset board after deploy",
             variable=self.reset_var,
-        ).grid(row=2, column=0, sticky="w", pady=(2, 0))
+        ).grid(row=3, column=0, columnspan=2, sticky="w", pady=(4, 0))
 
         # Progress log
         log_box = ttk.LabelFrame(self, text="Deploy Log", padding=6)
@@ -188,13 +195,26 @@ class AppDeployDialog(tk.Toplevel):
             messagebox.showwarning("Invalid App", str(e), parent=self)
             return
 
+        reg = self.register_var.get()
+        rst = self.reset_var.get()
+        super_pw = self.super_pw_var.get()
+        if reg and not super_pw:
+            entered = simpledialog.askstring(
+                "Super Mode Password",
+                "Enter device password for Super Mode (pkg scan / trust):",
+                show="*",
+                parent=self,
+            )
+            if entered is None:
+                return
+            super_pw = entered
+            self.super_pw_var.set(super_pw)
+
         self._busy = True
         self.deploy_btn.configure(state="disabled")
         self.log_text.clear()
         port = self.port_var.get().strip()
         baud = int(self.baud_var.get() or 115200)
-        reg = self.register_var.get()
-        rst = self.reset_var.get()
 
         def emit(msg: str):
             self.after(0, lambda m=msg: self.log_text.append(m))
@@ -207,7 +227,12 @@ class AppDeployDialog(tk.Toplevel):
                     self.device.connect(port, baud)
                     connected_here = True
                 deploy_app_to_device(
-                    self.device, spec, run_pkg_register=reg, reset_after=rst, on_log=emit
+                    self.device,
+                    spec,
+                    run_pkg_register=reg,
+                    super_password=super_pw,
+                    reset_after=rst,
+                    on_log=emit,
                 )
                 self.after(0, lambda: messagebox.showinfo(
                     "Deployed",

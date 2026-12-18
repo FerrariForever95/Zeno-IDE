@@ -95,6 +95,7 @@ def deploy_app_to_device(
     device: MicroPythonDevice,
     spec: AppBundleSpec,
     run_pkg_register: bool = True,
+    super_password: str = "",
     reset_after: bool = False,
     on_log: Optional[Callable[[str], None]] = None,
 ) -> str:
@@ -128,25 +129,35 @@ def deploy_app_to_device(
 
     reg_output = ""
     if run_pkg_register:
-        emit("Running package registration & trust (pkg scan / checkapps / trust)...")
+        emit("Elevating to Super Mode & running pkg scan / checkapps / trust...")
         snippet = f"""
 try:
-    from Services import PackageManager
-    pm = PackageManager()
-    for fn_name, args in (("scan", ()), ("checkapps", ()), ("trust", ({name!r},))):
-        fn = getattr(pm, fn_name, None)
-        if callable(fn):
-            res = fn(*args)
-            print(fn_name, "->", res)
+    import zeno
+    from Services import usermanager, PackageManager
+    um = usermanager()
+    if not um.isrooted(zeno.user):
+        um.elevate(zeno.user, {super_password!r})
+    if not um.isrooted(zeno.user):
+        print("SUPER_AUTH_FAILED")
+    else:
+        pm = PackageManager()
+        for fn_name, args in (("scan", ()), ("checkapps", ()), ("trust", ({name!r},))):
+            fn = getattr(pm, fn_name, None)
+            if callable(fn):
+                res = fn(*args)
+                print(fn_name, "->", res)
 except Exception as e:
     print("pkg register note:", e)
 """
         try:
             reg_output = device.exec_raw(snippet, timeout=15.0)
+            if "SUPER_AUTH_FAILED" in reg_output:
+                raise DeviceError("Super Mode authentication failed (wrong password).")
             if reg_output.strip():
                 emit(reg_output.strip())
         except DeviceError as e:
-            emit(f"Registration warning: {e}")
+            emit(f"Registration error: {e}")
+            raise
 
     if reset_after:
         emit("Sending soft reset to board...")

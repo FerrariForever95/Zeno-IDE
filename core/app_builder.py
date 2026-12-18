@@ -141,7 +141,7 @@ try:
         print("SUPER_AUTH_FAILED")
     else:
         pm = PackageManager()
-        for fn_name, args in (("scan", ()), ("checkapps", ()), ("trust", ({name!r},))):
+        for fn_name, args in (("scan", ()), ("trust", ({name!r},)), ("checkapps", ())):
             fn = getattr(pm, fn_name, None)
             if callable(fn):
                 res = fn(*args)

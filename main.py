@@ -291,15 +291,16 @@ class ZenoIDE(tk.Tk):
         self.project_explorer.pack(fill="both", expand=True)
 
         # Center: OSBuild Code Editor + Console (vertical split)
-        center_paned = ttk.Panedwindow(self._osbuilder_paned, orient="vertical")
-        self._osbuilder_paned.add(center_paned, weight=4)
+        self._center_paned = ttk.Panedwindow(self._osbuilder_paned, orient="vertical")
+        self._osbuilder_paned.add(self._center_paned, weight=4)
 
-        self.editor_panel = EditorPanel(center_paned)
-        center_paned.add(self.editor_panel, weight=3)
+        self.editor_panel = EditorPanel(self._center_paned)
+        self._center_paned.add(self.editor_panel, weight=3)
 
         console_cwd = str(self.layout.port_dir) if self.layout.port_dir.is_dir() else str(Path.home())
-        self.console_panel = ConsolePanel(center_paned, cwd=console_cwd, firmware_manager=self.firmware_manager, layout=self.layout)
-        center_paned.add(self.console_panel, weight=1)
+        self.console_panel = ConsolePanel(self._center_paned, cwd=console_cwd, firmware_manager=self.firmware_manager, layout=self.layout)
+        self._center_paned.add(self.console_panel, weight=1)
+        self.after(250, self._set_default_sashes)
 
         # Right: Tabbed tool panels (hidden by default; opened on user request)
         self._right_frame = ttk.Frame(self._osbuilder_paned, width=420)
@@ -335,6 +336,14 @@ class ZenoIDE(tk.Tk):
             anchor="w", padding=4,
         )
         self.status_bar.pack(fill="x", side="bottom")
+
+    def _set_default_sashes(self):
+        try:
+            h = self.winfo_height()
+            if h > 300:
+                self._center_paned.sashpos(0, int(h * 0.62))
+        except Exception:
+            pass
 
     def _active_editor(self) -> EditorPanel:
         if self.level_notebook.select() == str(self.python_scripter_panel):

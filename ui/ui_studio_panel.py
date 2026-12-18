@@ -505,6 +505,8 @@ class UIStudioPanel(ttk.Frame):
             insertbackground=t["cursor"], font=("Consolas", 10), wrap="none",
         )
         self.code_preview.grid(row=1, column=0, sticky="nsew", padx=6, pady=(0, 6))
+        self.code_preview.bind("<Control-a>", lambda e: (self.code_preview.tag_add("sel", "1.0", "end-1c"), "break")[1])
+        self.code_preview.bind("<Control-A>", lambda e: (self.code_preview.tag_add("sel", "1.0", "end-1c"), "break")[1])
         sb = ttk.Scrollbar(self.code_tab, command=self.code_preview.yview)
         sb.grid(row=1, column=1, sticky="ns")
         self.code_preview.configure(yscrollcommand=sb.set)

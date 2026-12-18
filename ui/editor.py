@@ -154,6 +154,8 @@ class EditorTab(ttk.Frame):
         self.text.bind("<KeyRelease>", self._on_key_release)
         self.text.bind("<MouseWheel>", lambda e: self._sync_linenumbers())
         self.text.bind("<<Modified>>", self._on_modified_flag)
+        self.text.bind("<Control-a>", self._select_all)
+        self.text.bind("<Control-A>", self._select_all)
         self._hl_after_id = None
 
         if file_path and Path(file_path).exists():
@@ -166,6 +168,11 @@ class EditorTab(ttk.Frame):
 
         self._update_linenumbers()
         self._highlight()
+
+    def _select_all(self, event=None):
+        self.text.tag_add("sel", "1.0", "end-1c")
+        self.text.mark_set("insert", "end-1c")
+        return "break"
 
     def _on_scroll(self, *args):
         self.text.yview(*args)

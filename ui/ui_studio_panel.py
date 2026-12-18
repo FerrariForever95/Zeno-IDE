@@ -11,12 +11,13 @@ Integrates:
 import json
 import textwrap
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox, colorchooser
+from tkinter import ttk, messagebox, colorchooser
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Callable, Optional
 
 from core.logging_util import get_logger
+from core.native_dialogs import ask_open_file, ask_save_file
 from core.paths import IDE_THEMES, get_ide_theme
 from ui.editor import highlight_text_widget
 from ui.logo_editor_dialog import LogoEditorDialog
@@ -1280,7 +1281,7 @@ class UIStudioPanel(ttk.Frame):
         self._save_current_screen_meta()
         app_name = _safe_ident(self.app_name_var.get(), "app")
         initial_dir = self.repo_root if self.repo_root.exists() else Path.home()
-        path = filedialog.asksaveasfilename(
+        path = ask_save_file(
             parent=self,
             title="Save UI Studio Design",
             initialdir=str(initial_dir),
@@ -1309,7 +1310,7 @@ class UIStudioPanel(ttk.Frame):
 
     def _load_design(self):
         initial_dir = self.repo_root if self.repo_root.exists() else Path.home()
-        path = filedialog.askopenfilename(
+        path = ask_open_file(
             parent=self,
             title="Load UI Studio Design",
             initialdir=str(initial_dir),
@@ -1368,7 +1369,7 @@ class UIStudioPanel(ttk.Frame):
         code = self.generate_code()
         app_name = _safe_ident(self.app_name_var.get(), "app")
         initial_dir = self.repo_root if self.repo_root.exists() else Path.home()
-        path = filedialog.asksaveasfilename(
+        path = ask_save_file(
             parent=self,
             title="Save Zeno UI App",
             initialdir=str(initial_dir),

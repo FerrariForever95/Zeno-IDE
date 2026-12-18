@@ -13,10 +13,11 @@ Supports:
 
 import io
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox, colorchooser, simpledialog
+from tkinter import ttk, messagebox, colorchooser, simpledialog
 from typing import Optional
 
 from core.app_builder import ICON_SIZE, generate_default_logo_bmp
+from core.native_dialogs import ask_open_file, ask_save_file
 
 PREVIEW_SIZE = 320
 
@@ -136,7 +137,7 @@ class LogoEditorDialog(tk.Toplevel):
             self._render()
 
     def _open_image(self):
-        path = filedialog.askopenfilename(
+        path = ask_open_file(
             parent=self,
             title="Open Logo Image",
             filetypes=[("Images", "*.png *.jpg *.jpeg *.bmp *.gif"), ("All files", "*.*")],
@@ -277,7 +278,7 @@ class LogoEditorDialog(tk.Toplevel):
         return buf.getvalue()
 
     def _export_file(self):
-        path = filedialog.asksaveasfilename(
+        path = ask_save_file(
             parent=self, title="Export logo.bmp", initialfile="logo.bmp",
             defaultextension=".bmp", filetypes=[("BMP", "*.bmp")],
         )

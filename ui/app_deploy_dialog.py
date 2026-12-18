@@ -14,6 +14,7 @@ from tkinter import ttk, filedialog, messagebox, simpledialog
 from pathlib import Path
 from typing import Optional, Callable
 
+from core.native_dialogs import ask_directory
 from core.app_builder import (
     AppBundleSpec,
     DEFAULT_PERMISSIONS,
@@ -175,7 +176,7 @@ class AppDeployDialog(tk.Toplevel):
         except ValueError as e:
             messagebox.showwarning("Invalid App", str(e), parent=self)
             return
-        dest = filedialog.askdirectory(parent=self, title="Select Parent Folder for App Bundle")
+        dest = ask_directory(parent=self, title="Select Parent Folder for App Bundle")
         if not dest:
             return
         try:

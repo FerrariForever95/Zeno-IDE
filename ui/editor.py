@@ -15,10 +15,11 @@ IDE runs with just `python3` + tk installed.
 
 import re
 import tkinter as tk
-from tkinter import ttk, messagebox, filedialog
+from tkinter import ttk, messagebox
 from pathlib import Path
 
 from core.logging_util import get_logger
+from core.native_dialogs import ask_save_file
 from core.paths import IDE_THEMES, get_ide_theme
 
 log = get_logger("editor")
@@ -114,9 +115,10 @@ def highlight_text_widget(text_widget: tk.Text, lang_key: str = ".py"):
 class EditorTab(ttk.Frame):
     """A single open-file tab: line numbers + text widget + highlighting."""
 
-    def __init__(self, parent, file_path: Path = None, on_modified=None):
+    def __init__(self, parent, file_path: Path = None, on_modified=None, custom_title: str = None):
         super().__init__(parent)
         self.file_path = file_path
+        self.custom_title = custom_title
         self.on_modified = on_modified
         self._dirty = False
 
@@ -216,10 +218,17 @@ class EditorTab(ttk.Frame):
     def save(self, save_as: bool = False) -> bool:
         path = self.file_path
         if save_as or not path:
-            path = filedialog.asksaveasfilename(defaultextension=".py")
+            path = ask_save_file(
+                parent=self,
+                title="Save File",
+                initialfile=self.custom_title or "script.py",
+                defaultextension=".py",
+                filetypes=[("Python files", "*.py"), ("All files", "*.*")],
+            )
             if not path:
                 return False
             self.file_path = Path(path)
+            self.custom_title = None
         try:
             Path(self.file_path).write_text(self.text.get("1.0", "end-1c"))
             self._dirty = False
@@ -234,7 +243,7 @@ class EditorTab(ttk.Frame):
         return self._dirty
 
     def display_name(self) -> str:
-        base = Path(self.file_path).name if self.file_path else "untitled"
+        base = self.custom_title or (Path(self.file_path).name if self.file_path else "untitled")
         return f"● {base}" if self._dirty else base
 
 
@@ -375,13 +384,14 @@ class EditorPanel(ttk.Frame):
         self._tabs.append(tab)
 
     def open_generated_code(self, title: str, content: str):
-        """Open generated code (e.g. from UI Studio) in a new editor tab."""
-        tab = EditorTab(self.notebook_left, file_path=None, on_modified=self._on_tab_modified)
+        """Open generated code (e.g. from UI Studio or device) in a new editor tab."""
+        tab = EditorTab(self.notebook_left, file_path=None, on_modified=self._on_tab_modified, custom_title=title)
         tab.text.insert("1.0", content)
+        tab.text.edit_modified(False)
         tab._update_linenumbers()
         tab._highlight()
         tab._dirty = True
-        self.notebook_left.add(tab, text=f"● {title}")
+        self.notebook_left.add(tab, text=tab.display_name())
         self.notebook_left.select(tab)
         self._tabs.append(tab)
 

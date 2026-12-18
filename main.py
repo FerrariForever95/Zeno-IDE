@@ -15,10 +15,12 @@ Run:
 import sys
 import threading
 import tkinter as tk
-from tkinter import ttk, messagebox, filedialog
+from tkinter import ttk, messagebox
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+
+from core.native_dialogs import ask_directory
 
 from core.paths import (
     RepoLayout,
@@ -243,9 +245,9 @@ class ZenoIDE(tk.Tk):
                           activeforeground="#ffffff", borderwidth=0)
 
         file_menu = tk.Menu(menubar, **menu_cfg)
-        file_menu.add_command(label="New File", command=lambda: self.editor_panel.new_file())
-        file_menu.add_command(label="Save", command=lambda: self.editor_panel.save_active())
-        file_menu.add_command(label="Save As...", command=lambda: self.editor_panel.save_active(save_as=True))
+        file_menu.add_command(label="New File", accelerator="Ctrl+N", command=lambda: self._active_editor().new_file())
+        file_menu.add_command(label="Save", accelerator="Ctrl+S", command=lambda: self._save_active(save_as=False))
+        file_menu.add_command(label="Save As...", accelerator="Ctrl+Shift+S", command=lambda: self._save_active(save_as=True))
         file_menu.add_separator()
         file_menu.add_command(label="Change Repository...", command=self._change_repo)
         file_menu.add_separator()
@@ -281,7 +283,7 @@ class ZenoIDE(tk.Tk):
         self.config(menu=menubar)
 
     def _change_repo(self):
-        path = filedialog.askdirectory(title="Select Zeno OS repo root (OSBuild)")
+        path = ask_directory(parent=self, title="Select Zeno OS repo root (OSBuild)")
         if path:
             set_repo_path(path)
             messagebox.showinfo("Repository Changed", "Restart the IDE to apply the new repository path.")
@@ -464,9 +466,15 @@ class ZenoIDE(tk.Tk):
             return self.python_scripter_panel.editor
         return self.editor_panel
 
+    def _save_active(self, save_as: bool = False):
+        if self._active_level == "scripter":
+            self.python_scripter_panel.save_active(save_as=save_as)
+        else:
+            self.editor_panel.save_active(save_as=save_as)
+
     def _bind_shortcuts(self):
-        self.bind("<Control-s>", lambda e: self._active_editor().save_active())
-        self.bind("<Control-S>", lambda e: self._active_editor().save_active(save_as=True))
+        self.bind("<Control-s>", lambda e: self._save_active(save_as=False))
+        self.bind("<Control-S>", lambda e: self._save_active(save_as=True))
         self.bind("<Control-f>", lambda e: self._active_editor().open_find_replace())
         self.bind("<Control-n>", lambda e: self._active_editor().new_file())
         self.bind("<F5>", lambda e: self._run_f5())

@@ -13,11 +13,12 @@ Provides:
 import queue
 import threading
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox, simpledialog
+from tkinter import ttk, messagebox, simpledialog
 from pathlib import Path
 
 from core.device_manager import MicroPythonDevice, DeviceEntry, DeviceError
 from core.logging_util import get_logger
+from core.native_dialogs import ask_open_file, ask_open_files, ask_save_file, ask_directory
 from ui.editor import EditorPanel
 from ui.console_panel import ScrollingText, list_serial_ports
 from ui.app_deploy_dialog import AppDeployDialog
@@ -88,9 +89,9 @@ class PythonScripterPanel(ttk.Frame):
         row2.pack(fill="x")
 
         ttk.Button(row2, text="New Script", command=lambda: self.editor.new_file()).pack(side="left", padx=2)
-        ttk.Button(row2, text="Open Local...", command=self._open_local_file).pack(side="left", padx=2)
-        ttk.Button(row2, text="Save Local", command=lambda: self.editor.save_active()).pack(side="left", padx=2)
-        ttk.Button(row2, text="Save to Device...", command=self._save_active_to_device).pack(side="left", padx=2)
+        ttk.Button(row2, text="Open...", command=self._open_local_file).pack(side="left", padx=2)
+        ttk.Button(row2, text="Save (Ctrl+S)", command=lambda: self.save_active()).pack(side="left", padx=2)
+        ttk.Button(row2, text="Save to Device...", command=lambda: self._save_active_to_device(prompt_path=True)).pack(side="left", padx=2)
 
         ttk.Separator(row2, orient="vertical").pack(side="left", fill="y", padx=6)
 
@@ -366,8 +367,61 @@ class PythonScripterPanel(ttk.Frame):
         menu.tk_popup(event.x_root, event.y_root)
 
     # ── Open / Save / Upload / Download / Backup All ──────────────────────
+    def save_active(self, save_as: bool = False):
+        """Ctrl+S handler: save to bound target (device or computer), or ask where to save."""
+        tab = self.editor._get_active_tab()
+        if not tab:
+            return
+        if not save_as:
+            if tab in self._remote_by_tab:
+                self._save_active_to_device(prompt_path=False)
+                return
+            if tab.file_path:
+                self.editor.save_active(save_as=False)
+                return
+
+        # Ask where to save: Zeno OS Device or This Computer
+        choice = self._ask_save_target()
+        if choice == "device":
+            self._save_active_to_device(prompt_path=True)
+        elif choice == "computer":
+            self.editor.save_active(save_as=True)
+
+    def _ask_save_target(self) -> str:
+        win = tk.Toplevel(self)
+        win.title("Save Where?")
+        win.geometry("360x140")
+        win.resizable(False, False)
+        win.transient(self.winfo_toplevel())
+        win.grab_set()
+
+        res = [""]
+        frm = ttk.Frame(win, padding=14)
+        frm.pack(fill="both", expand=True)
+        ttk.Label(
+            frm, text="Where would you like to save this file?",
+            font=("Segoe UI", 10, "bold"),
+        ).pack(pady=(0, 14))
+
+        btns = ttk.Frame(frm)
+        btns.pack(fill="x")
+
+        def choose(val: str):
+            res[0] = val
+            win.destroy()
+
+        ttk.Button(btns, text="Zeno OS Device", style="Accent.TButton",
+                   command=lambda: choose("device")).pack(side="left", expand=True, fill="x", padx=(0, 4))
+        ttk.Button(btns, text="This Computer",
+                   command=lambda: choose("computer")).pack(side="left", expand=True, fill="x", padx=4)
+        ttk.Button(btns, text="Cancel",
+                   command=lambda: choose("")).pack(side="left", padx=(4, 0))
+
+        self.wait_window(win)
+        return res[0]
+
     def _open_local_file(self):
-        path = filedialog.askopenfilename(
+        path = ask_open_file(
             parent=self,
             title="Open Python Script",
             filetypes=[("Python files", "*.py"), ("All files", "*.*")],
@@ -376,6 +430,12 @@ class PythonScripterPanel(ttk.Frame):
             self.editor.open_file(Path(path))
 
     def _open_device_file(self, remote_path: str):
+        # Reuse existing tab if this device file is already open
+        for tab, rpath in list(self._remote_by_tab.items()):
+            if rpath == remote_path and tab in self.editor._tabs:
+                self.editor.notebook_left.select(tab)
+                return
+
         def fetch():
             data = self.device.read_file(remote_path)
             return data.decode("utf-8", errors="replace")
@@ -392,20 +452,23 @@ class PythonScripterPanel(ttk.Frame):
 
         self._run_device_task(f"Open {remote_path}", fetch, on_success=show)
 
-    def _save_active_to_device(self):
+    def _save_active_to_device(self, prompt_path: bool = True):
         tab = self.editor._get_active_tab()
         if not tab:
             messagebox.showinfo("Save to Device", "No open script tab.")
             return
-        default_remote = self._remote_by_tab.get(tab)
-        if not default_remote:
-            fname = Path(tab.file_path).name if tab.file_path else "main.py"
-            default_remote = f"/{fname}"
-        remote_path = simpledialog.askstring(
-            "Save to Device", "Target path on device:", initialvalue=default_remote, parent=self
-        )
-        if not remote_path:
-            return
+        existing_remote = self._remote_by_tab.get(tab)
+        if existing_remote and not prompt_path:
+            remote_path = existing_remote
+        else:
+            default_remote = existing_remote or (
+                f"/{Path(tab.file_path).name}" if tab.file_path else f"/{tab.custom_title or 'main.py'}"
+            )
+            remote_path = simpledialog.askstring(
+                "Save to Zeno OS Device", "Target path on device:", initialvalue=default_remote, parent=self
+            )
+            if not remote_path:
+                return
         if not remote_path.startswith("/"):
             remote_path = "/" + remote_path
         content = tab.text.get("1.0", "end-1c").encode("utf-8")
@@ -416,6 +479,7 @@ class PythonScripterPanel(ttk.Frame):
 
         def done(rp: str):
             self._remote_by_tab[tab] = rp
+            tab.custom_title = f"[dev] {rp.rsplit('/', 1)[-1]}"
             tab._dirty = False
             self.editor._on_tab_modified(tab)
             self.console.append(f"[scripter] Saved to device: {rp}", "INFO")
@@ -433,7 +497,7 @@ class PythonScripterPanel(ttk.Frame):
         if not target_dir.startswith("/"):
             target_dir = "/" + target_dir
 
-        files = filedialog.askopenfilenames(parent=self, title="Select File(s) to Upload")
+        files = ask_open_files(parent=self, title="Select File(s) to Upload")
         if not files:
             return
 
@@ -460,7 +524,7 @@ class PythonScripterPanel(ttk.Frame):
         self._download_entry(entry)
 
     def _download_entry(self, entry: DeviceEntry):
-        dest = filedialog.asksaveasfilename(
+        dest = ask_save_file(
             parent=self,
             title=f"Save {entry.name} to Computer",
             initialfile=entry.name,
@@ -479,7 +543,7 @@ class PythonScripterPanel(ttk.Frame):
         self._run_device_task(f"Download {entry.name}", fetch, on_success=done)
 
     def _download_all_from_device(self):
-        dest_dir = filedialog.askdirectory(parent=self, title="Select Folder to Save All Device Files")
+        dest_dir = ask_directory(parent=self, title="Select Folder to Save All Device Files")
         if not dest_dir:
             return
 

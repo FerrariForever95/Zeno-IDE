@@ -210,9 +210,9 @@ class ZenoIDE(tk.Tk):
         menubar.add_cascade(label="Build", menu=build_menu)
 
         view_menu = tk.Menu(menubar, **menu_cfg)
-        view_menu.add_command(label="1. UI Studio", accelerator="Ctrl+1", command=lambda: self.level_notebook.select(self.ui_studio_panel))
-        view_menu.add_command(label="2. Python Scripter", accelerator="Ctrl+2", command=lambda: self.level_notebook.select(self.python_scripter_panel))
-        view_menu.add_command(label="3. OSBuilder", accelerator="Ctrl+3", command=lambda: self.level_notebook.select(self.osbuilder_frame))
+        view_menu.add_command(label="1. UI Studio", accelerator="Ctrl+1", command=lambda: self._select_level("studio"))
+        view_menu.add_command(label="2. Python Scripter", accelerator="Ctrl+2", command=lambda: self._select_level("scripter"))
+        view_menu.add_command(label="3. OSBuilder", accelerator="Ctrl+3", command=lambda: self._select_level("osbuilder"))
         view_menu.add_separator()
         view_menu.add_command(label="Toggle OSBuilder Tools Panel", command=lambda: self._toggle_right_panel())
         view_menu.add_command(label="Split Editor (OSBuilder)", command=lambda: self.editor_panel.toggle_split())
@@ -238,28 +238,63 @@ class ZenoIDE(tk.Tk):
             "Built with Python + Tkinter.",
         )
 
-    # ── Main 3-Level Layout ──────────────────────────────────────────────
+    # ── Main 3-Level Layout (Clean Top Nav + Stacked Workspaces) ─────────
     def _build_layout(self):
-        self.level_notebook = ttk.Notebook(self)
-        self.level_notebook.pack(fill="both", expand=True)
+        # Sleek top navigation bar
+        nav = tk.Frame(self, bg="#111318", height=42)
+        nav.pack(fill="x", side="top")
+        nav.pack_propagate(False)
 
-        # Level 1 (Default): UI Studio (clean, no OSBuild explorer / right panels)
+        tk.Label(
+            nav, text="  ZENO OS IDE  ", bg="#111318", fg="#3b82f6",
+            font=("Segoe UI", 10, "bold"),
+        ).pack(side="left", padx=(6, 12))
+
+        self._nav_buttons: dict[str, ttk.Button] = {}
+        for key, label in [
+            ("studio", "1. UI Studio"),
+            ("scripter", "2. Python Scripter"),
+            ("osbuilder", "3. OSBuilder"),
+        ]:
+            btn = ttk.Button(nav, text=label, command=lambda k=key: self._select_level(k))
+            btn.pack(side="left", padx=3, pady=6)
+            self._nav_buttons[key] = btn
+
+        tk.Label(
+            nav, text="Ctrl+1 / 2 / 3 to switch", bg="#111318", fg="#6b7280",
+            font=("Segoe UI", 8),
+        ).pack(side="right", padx=12)
+
+        # Stacked content area (no nested notebook borders, zero layout jitter)
+        self._content_frame = ttk.Frame(self)
+        self._content_frame.pack(fill="both", expand=True)
+        self._content_frame.rowconfigure(0, weight=1)
+        self._content_frame.columnconfigure(0, weight=1)
+
+        # Level 1 (Default): UI Studio
         self.ui_studio_panel = UIStudioPanel(
-            self.level_notebook,
+            self._content_frame,
             repo_root=self.layout.repo,
             on_send_to_editor=self._send_studio_code_to_scripter,
             on_repo_changed=lambda: self.project_explorer.refresh() if hasattr(self, "project_explorer") else None,
             device_provider=lambda: self.python_scripter_panel.device,
         )
-        self.level_notebook.add(self.ui_studio_panel, text="  1. UI Studio  ")
+        self.ui_studio_panel.grid(row=0, column=0, sticky="nsew")
 
         # Level 2: Python Scripter (Thonny-style MicroPython IDE)
-        self.python_scripter_panel = PythonScripterPanel(self.level_notebook)
-        self.level_notebook.add(self.python_scripter_panel, text="  2. Python Scripter  ")
+        self.python_scripter_panel = PythonScripterPanel(self._content_frame)
+        self.python_scripter_panel.grid(row=0, column=0, sticky="nsew")
 
         # Level 3: OSBuilder (Original OSBuild firmware workspace)
-        self.osbuilder_frame = ttk.Frame(self.level_notebook)
-        self.level_notebook.add(self.osbuilder_frame, text="  3. OSBuilder  ")
+        self.osbuilder_frame = ttk.Frame(self._content_frame)
+        self.osbuilder_frame.grid(row=0, column=0, sticky="nsew")
+
+        self._level_frames = {
+            "studio": self.ui_studio_panel,
+            "scripter": self.python_scripter_panel,
+            "osbuilder": self.osbuilder_frame,
+        }
+        self._active_level = "studio"
 
         # OSBuilder quick-action toolbar
         toolbar = ttk.Frame(self.osbuilder_frame, padding=(6, 4))
@@ -301,7 +336,6 @@ class ZenoIDE(tk.Tk):
         self.console_panel = ConsolePanel(self._center_paned, cwd=console_cwd, firmware_manager=self.firmware_manager, layout=self.layout)
         self._center_paned.add(self.console_panel, weight=1)
         self._osbuilder_sash_done = False
-        self.level_notebook.bind("<<NotebookTabChanged>>", self._on_level_tab_changed)
 
         # Right: Tabbed tool panels (hidden by default; opened on user request)
         self._right_frame = ttk.Frame(self._osbuilder_paned, width=420)
@@ -329,7 +363,7 @@ class ZenoIDE(tk.Tk):
         self._plugin_tab_holder = self.right_notebook
 
         # Default to Level 1: UI Studio on startup
-        self.level_notebook.select(self.ui_studio_panel)
+        self._select_level("studio")
 
         # Status bar
         self.status_bar = ttk.Label(
@@ -338,12 +372,20 @@ class ZenoIDE(tk.Tk):
         )
         self.status_bar.pack(fill="x", side="bottom")
 
-    def _on_level_tab_changed(self, event=None):
-        if not self._osbuilder_sash_done and self.level_notebook.select() == str(self.osbuilder_frame):
+    def _select_level(self, key: str):
+        frame = self._level_frames.get(key)
+        if not frame:
+            return
+        self._active_level = key
+        frame.tkraise()
+        for k, btn in self._nav_buttons.items():
+            btn.configure(style="Accent.TButton" if k == key else "TButton")
+        if key == "osbuilder" and not self._osbuilder_sash_done:
             self.after(50, self._set_default_sashes)
 
     def _set_default_sashes(self):
         try:
+            self.update_idletasks()
             ph = self._center_paned.winfo_height()
             if ph > 200:
                 self._center_paned.sashpos(0, int(ph * 0.65))
@@ -352,7 +394,7 @@ class ZenoIDE(tk.Tk):
             pass
 
     def _active_editor(self) -> EditorPanel:
-        if self.level_notebook.select() == str(self.python_scripter_panel):
+        if self._active_level == "scripter":
             return self.python_scripter_panel.editor
         return self.editor_panel
 
@@ -364,12 +406,12 @@ class ZenoIDE(tk.Tk):
         self.bind("<F5>", lambda e: self._run_f5())
 
         # Quick level switching: Ctrl+1/2/3 and Alt+1/2/3
-        self.bind_all("<Control-Key-1>", lambda e: self.level_notebook.select(self.ui_studio_panel))
-        self.bind_all("<Control-Key-2>", lambda e: self.level_notebook.select(self.python_scripter_panel))
-        self.bind_all("<Control-Key-3>", lambda e: self.level_notebook.select(self.osbuilder_frame))
-        self.bind_all("<Alt-Key-1>", lambda e: self.level_notebook.select(self.ui_studio_panel))
-        self.bind_all("<Alt-Key-2>", lambda e: self.level_notebook.select(self.python_scripter_panel))
-        self.bind_all("<Alt-Key-3>", lambda e: self.level_notebook.select(self.osbuilder_frame))
+        self.bind_all("<Control-Key-1>", lambda e: self._select_level("studio"))
+        self.bind_all("<Control-Key-2>", lambda e: self._select_level("scripter"))
+        self.bind_all("<Control-Key-3>", lambda e: self._select_level("osbuilder"))
+        self.bind_all("<Alt-Key-1>", lambda e: self._select_level("studio"))
+        self.bind_all("<Alt-Key-2>", lambda e: self._select_level("scripter"))
+        self.bind_all("<Alt-Key-3>", lambda e: self._select_level("osbuilder"))
 
     def _toggle_right_panel(self, show: bool = None):
         if show is None:
@@ -384,27 +426,27 @@ class ZenoIDE(tk.Tk):
             self._toggle_right_btn.configure(text="Tools Panel ▸")
 
     def _run_f5(self):
-        if self.level_notebook.select() == str(self.python_scripter_panel):
+        if self._active_level == "scripter":
             self.python_scripter_panel._run_active_on_device()
         else:
             self._run_build(clean=False)
 
     def _open_toolchain(self):
-        self.level_notebook.select(self.osbuilder_frame)
+        self._select_level("osbuilder")
         self._toggle_right_panel(show=True)
         self.right_notebook.select(self.toolchain_panel)
         self.toolchain_panel.open_existing_toolchain()
 
     def _focus_flash_tab(self):
-        self.level_notebook.select(self.osbuilder_frame)
+        self._select_level("osbuilder")
         self.console_panel.nb.select(self.console_panel.flash_tab)
 
     def _focus_serial_tab(self):
-        self.level_notebook.select(self.osbuilder_frame)
+        self._select_level("osbuilder")
         self.console_panel.nb.select(self.console_panel.serial_tab)
 
     def _flash_named_firmware(self, name: str):
-        self.level_notebook.select(self.osbuilder_frame)
+        self._select_level("osbuilder")
         self.console_panel.flash_tab.select_firmware(name)
         self.console_panel.nb.select(self.console_panel.flash_tab)
 
@@ -416,7 +458,7 @@ class ZenoIDE(tk.Tk):
 
     def _send_studio_code_to_scripter(self, title: str, code: str):
         self.python_scripter_panel.open_generated_code(title, code)
-        self.level_notebook.select(self.python_scripter_panel)
+        self._select_level("scripter")
 
     # ── Plugins ──────────────────────────────────────────────────────────
     def _load_plugins(self):

@@ -444,8 +444,8 @@ class ZenoIDE(tk.Tk):
             repo_root=self.layout.repo,
             on_send_to_editor=self._send_studio_code_to_scripter,
             on_repo_changed=lambda: self.project_explorer.refresh() if hasattr(self, "project_explorer") else None,
-            device_provider=lambda: self.python_scripter_panel.device,
-            blocks_provider=lambda: self.blocks_editor_panel,
+            device_provider=lambda: getattr(self, "python_scripter_panel", None) and self.python_scripter_panel.device,
+            blocks_provider=lambda: getattr(self, "blocks_editor_panel", None),
             app_project=self.app_project,
             on_open_project_file=self._open_app_project_file_in_scripter,
         )

@@ -17,7 +17,7 @@ from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Callable, Optional
 
-from core.app_project import ZenoAppProject, parse_graphics_script
+from core.app_project import ZenoAppProject, parse_graphics_script, patch_graphics_script
 from core.logging_util import get_logger
 from core.native_dialogs import ask_open_file, ask_save_file
 from core.paths import IDE_THEMES, get_ide_theme
@@ -267,6 +267,7 @@ class UIStudioPanel(ttk.Frame):
         blocks_provider: Optional[Callable[[], object]] = None,
         app_project: Optional[ZenoAppProject] = None,
         on_open_project_file: Optional[Callable[[str], None]] = None,
+        on_save_scripter_changes: Optional[Callable[[str], None]] = None,
     ):
         super().__init__(parent)
         self.repo_root = Path(repo_root)
@@ -276,10 +277,12 @@ class UIStudioPanel(ttk.Frame):
         self.blocks_provider = blocks_provider
         self.app_project = app_project or ZenoAppProject()
         self.on_open_project_file = on_open_project_file
+        self.on_save_scripter_changes = on_save_scripter_changes
         self.logo_bmp_bytes: Optional[bytes] = self.app_project.logo_bytes
         self.logo_filename: str = self.app_project.logo_filename
         self._proj_logo_tk = None
         self._syncing_project = False
+        self._scripter_mode = False
 
         self.screens: dict[str, StudioScreen] = {
             "Screen1": StudioScreen(name="Screen1", title="Screen 1"),
@@ -347,10 +350,45 @@ class UIStudioPanel(ttk.Frame):
 
         ttk.Button(bar, text="Deploy to Device...", style="Accent.TButton", command=self._open_app_deploy).pack(side="right", padx=2)
         ttk.Button(bar, text="▶ Simulate", command=self._run_simulator).pack(side="right", padx=2)
-        ttk.Button(bar, text="Save .py...", command=self._save_to_repo).pack(side="right", padx=2)
+        self._save_py_btn = ttk.Button(bar, text="Save .py...", command=self._save_to_repo)
+        self._save_py_btn.pack(side="right", padx=2)
+
+    def _set_scripter_mode(self, enabled: bool):
+        self._scripter_mode = bool(enabled)
+        self.app_project.source_kind = "scripter" if enabled else "studio"
+        if hasattr(self, "nb") and hasattr(self, "code_tab"):
+            if enabled:
+                try:
+                    self.nb.hide(self.code_tab)
+                except tk.TclError:
+                    pass
+                self.nb.select(self.design_tab)
+            else:
+                if str(self.code_tab) not in self.nb.tabs():
+                    self.nb.add(self.code_tab, text="Generated Code (Graphics.py)")
+        if hasattr(self, "_save_py_btn"):
+            self._save_py_btn.configure(
+                text="Save Changes to Script" if enabled else "Save .py..."
+            )
+
+    def _patched_scripter_code(self) -> str:
+        by_name = {
+            w.name: {
+                "type": w.type,
+                "x": w.x,
+                "y": w.y,
+                "w": w.w,
+                "h": w.h,
+                "label": w.label,
+                "color": w.color,
+            }
+            for scr in self.screens.values()
+            for w in scr.widgets
+        }
+        return patch_graphics_script(self.app_project.script_code, by_name)
 
     def _run_simulator(self):
-        code = self.generate_code()
+        code = self._patched_scripter_code() if (self._scripter_mode and self.app_project.script_code.strip()) else self.generate_code()
         app_name = self.app_name_var.get().strip() or "MyZenoApp"
         gfx_dir = self.repo_root / "ports" / "esp32" / "modules"
         ZenoSimulatorWindow(
@@ -1099,7 +1137,8 @@ class UIStudioPanel(ttk.Frame):
             if self.logo_bmp_bytes:
                 self.app_project.logo_bytes = self.logo_bmp_bytes
             self.app_project.logo_filename = self.logo_filename or "logo.bmp"
-            self.app_project.script_code = self.generate_code()
+            if not self._scripter_mode:
+                self.app_project.script_code = self.generate_code()
             self.app_project.notify("studio")
             self._refresh_project_explorer()
         finally:
@@ -1136,6 +1175,7 @@ class UIStudioPanel(ttk.Frame):
             return
         self._syncing_project = True
         try:
+            self._set_scripter_mode(True)
             if parsed.get("app_name"):
                 self.app_name_var.set(parsed["app_name"])
             if parsed.get("app_author"):
@@ -2210,6 +2250,7 @@ class UIStudioPanel(ttk.Frame):
             return
         try:
             data = json.loads(Path(path).read_text())
+            self._set_scripter_mode(False)
             self.app_name_var.set(data.get("app_name", "MyZenoApp"))
             self.app_author_var.set(data.get("app_author", "ZenoDev"))
             self.app_version_var.set(data.get("app_version", "1.0.0"))
@@ -2256,6 +2297,12 @@ class UIStudioPanel(ttk.Frame):
             messagebox.showerror("Load Failed", str(e))
 
     def _save_to_repo(self):
+        if self._scripter_mode:
+            patched = self._patched_scripter_code()
+            self.app_project.script_code = patched
+            if self.on_save_scripter_changes:
+                self.on_save_scripter_changes(patched)
+            return
         code = self.generate_code()
         app_name = _safe_ident(self.app_name_var.get(), "app")
         initial_dir = self.repo_root if self.repo_root.exists() else Path.home()

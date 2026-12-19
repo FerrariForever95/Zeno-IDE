@@ -536,6 +536,63 @@ def parse_graphics_script(code: str) -> Optional[dict]:
     }
 
 
+def patch_graphics_script(code: str, widgets_by_name: dict[str, dict]) -> str:
+    """Update widget coordinates/sizes/labels in an existing Python script without overwriting custom logic."""
+    if not code or not widgets_by_name:
+        return code
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return code
+
+    lines = code.splitlines(keepends=True)
+    # Build line-start byte/char offsets
+    line_starts = [0]
+    for ln in lines:
+        line_starts.append(line_starts[-1] + len(ln))
+
+    def to_offset(lineno: int, col: int) -> int:
+        # ast col_offset is UTF-8 byte offset on the line
+        raw_line = lines[lineno - 1].encode("utf-8")[:col]
+        return line_starts[lineno - 1] + len(raw_line.decode("utf-8", errors="replace"))
+
+    edits: list[tuple[int, int, str]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Assign) or len(node.targets) != 1:
+            continue
+        tgt = node.targets[0]
+        if not isinstance(tgt, ast.Name) or tgt.id not in widgets_by_name:
+            continue
+        if not isinstance(node.value, ast.Call):
+            continue
+        wdata = widgets_by_name[tgt.id]
+        call = node.value
+        args = call.args
+        wtype = wdata.get("type", "")
+        if len(args) >= 3:
+            edits.append((to_offset(args[1].lineno, args[1].col_offset), to_offset(args[1].end_lineno, args[1].end_col_offset), str(int(wdata["x"]))))
+            edits.append((to_offset(args[2].lineno, args[2].col_offset), to_offset(args[2].end_lineno, args[2].end_col_offset), str(int(wdata["y"]))))
+        if wtype not in ("Label", "Checkbox", "Keyboard") and len(args) >= 5:
+            edits.append((to_offset(args[3].lineno, args[3].col_offset), to_offset(args[3].end_lineno, args[3].end_col_offset), str(int(wdata["w"]))))
+            edits.append((to_offset(args[4].lineno, args[4].col_offset), to_offset(args[4].end_lineno, args[4].end_col_offset), str(int(wdata["h"]))))
+        if wtype == "Button" and len(args) >= 6:
+            edits.append((to_offset(args[5].lineno, args[5].col_offset), to_offset(args[5].end_lineno, args[5].end_col_offset), repr(str(wdata.get("label", "")))))
+        elif wtype in ("Label", "Checkbox") and len(args) >= 4:
+            edits.append((to_offset(args[3].lineno, args[3].col_offset), to_offset(args[3].end_lineno, args[3].end_col_offset), repr(str(wdata.get("label", "")))))
+        for kw in call.keywords:
+            if kw.arg == "text" and wtype in ("Button", "Label"):
+                edits.append((to_offset(kw.value.lineno, kw.value.col_offset), to_offset(kw.value.end_lineno, kw.value.end_col_offset), repr(str(wdata.get("label", "")))))
+
+    if not edits:
+        return code
+    # Apply from end to start
+    edits.sort(key=lambda e: e[0], reverse=True)
+    out = code
+    for start, end, rep in edits:
+        out = out[:start] + rep + out[end:]
+    return out
+
+
 @dataclass
 class ZenoAppProject:
     """Shared in-memory Zeno OS App Project synced between UI Studio & Python Scripter."""
@@ -546,6 +603,7 @@ class ZenoAppProject:
     logo_bytes: Optional[bytes] = None
     logo_filename: str = "logo.bmp"
     script_code: str = ""
+    source_kind: str = "studio"  # "studio" | "scripter"
     _listeners: list[Callable[[str], None]] = field(default_factory=list)
 
     def __post_init__(self):

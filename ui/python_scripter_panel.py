@@ -398,12 +398,30 @@ class PythonScripterPanel(ttk.Frame):
                 self.app_project.parse_metadata_text(txt, source="scripter")
         # Also if active tab isn't tagged yet but is a .py tab, sync its text
         active = self.editor._get_active_tab()
+        self._synced_tab = active
         if active is not None and active not in self._project_tab_kind:
             self.app_project.script_code = active.text.get("1.0", "end-1c")
         self.app_project.notify("scripter")
         if self.on_sync_to_studio:
             self.on_sync_to_studio()
         self.console.append("[scripter] Synced script & metadata to UI Studio.", "INFO")
+
+    def save_patched_script_from_studio(self, new_code: str):
+        """Apply UI Studio edits back to the synced Python Scripter tab and save it."""
+        tab = getattr(self, "_synced_tab", None)
+        if tab is None or tab not in self.editor._tabs:
+            tab = self.editor._get_active_tab()
+        if tab is None:
+            messagebox.showinfo("Save Changes", "No open script tab to save changes to.", parent=self)
+            return
+        self.editor.notebook_left.select(tab)
+        cur = tab.text.get("1.0", "end-1c")
+        if cur != new_code:
+            tab.text.delete("1.0", "end")
+            tab.text.insert("1.0", new_code)
+            tab._dirty = True
+            self.editor._on_tab_modified(tab)
+        self.save_active(save_as=False)
 
     # ── Serial Connection & Async Runner ──────────────────────────────────
     def _refresh_ports(self):

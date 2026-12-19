@@ -466,6 +466,7 @@ class ZenoIDE(tk.Tk):
             blocks_provider=lambda: getattr(self, "blocks_editor_panel", None),
             app_project=self.app_project,
             on_open_project_file=self._open_app_project_file_in_scripter,
+            on_save_scripter_changes=lambda code: self.python_scripter_panel.save_patched_script_from_studio(code),
         )
         self.ui_studio_panel.grid(row=0, column=0, sticky="nsew")
 
@@ -622,7 +623,10 @@ class ZenoIDE(tk.Tk):
 
     def _save_active(self, save_as: bool = False):
         if self._active_level in ("studio", "blocks"):
-            self.ui_studio_panel._save_zui()
+            if getattr(self.ui_studio_panel, "_scripter_mode", False):
+                self.ui_studio_panel._save_to_repo()
+            else:
+                self.ui_studio_panel._save_zui()
         elif self._active_level == "scripter":
             self.python_scripter_panel.save_active(save_as=save_as)
         else:

@@ -10,12 +10,15 @@ Provides:
   * Run active script on device + interactive REPL console
 """
 
+import io
 import queue
 import threading
 import tkinter as tk
 from tkinter import ttk, messagebox, simpledialog
 from pathlib import Path
+from typing import Callable, Optional
 
+from core.app_project import ZenoAppProject
 from core.device_manager import MicroPythonDevice, DeviceEntry, DeviceError
 from core.logging_util import get_logger
 from core.native_dialogs import ask_open_file, ask_open_files, ask_save_file, ask_directory
@@ -30,13 +33,24 @@ log = get_logger("python_scripter")
 class PythonScripterPanel(ttk.Frame):
     """Dedicated MicroPython scripting & device file-management workspace."""
 
-    def __init__(self, parent, on_busy=None):
+    def __init__(
+        self,
+        parent,
+        on_busy=None,
+        app_project: Optional[ZenoAppProject] = None,
+        on_sync_to_studio: Optional[Callable[[], None]] = None,
+    ):
         super().__init__(parent)
         self.on_busy = on_busy
+        self.app_project = app_project or ZenoAppProject()
+        self.on_sync_to_studio = on_sync_to_studio
         self.device = MicroPythonDevice()
         self._device_entries: list[DeviceEntry] = []
         self._tree_paths: dict[str, DeviceEntry] = {}
         self._remote_by_tab: dict[object, str] = {}
+        self._project_tab_kind: dict[object, str] = {}
+        self._app_tree_kind: dict[str, str] = {}
+        self._app_logo_tk = None
         self._busy = False
         self._rx_queue: queue.Queue[str] = queue.Queue()
         self._ui_queue: queue.Queue[callable] = queue.Queue()
@@ -46,6 +60,8 @@ class PythonScripterPanel(ttk.Frame):
 
         self._build_toolbar()
         self._build_body()
+        self.app_project.add_listener(self._on_project_changed)
+        self._refresh_app_project_tree()
         self.after(30, self._poll_queues)
 
     # ── Top Toolbar (Clean 2-row layout) ──────────────────────────────────
@@ -102,16 +118,53 @@ class PythonScripterPanel(ttk.Frame):
         ttk.Button(row2, text="Build & Deploy App...", style="Accent.TButton", command=self._open_app_builder).pack(side="right", padx=2)
         ttk.Button(row2, text="Edit Logo (50×50)...", command=self._open_logo_editor).pack(side="right", padx=2)
 
-    # ── Body: Device Explorer (Left) | Editor + REPL (Right) ──────────────
+    # ── Body: App Project + Device Explorer (Left) | Editor + REPL (Right) ─
     def _build_body(self):
         paned = ttk.Panedwindow(self, orient="horizontal")
         paned.grid(row=1, column=0, sticky="nsew")
 
-        # Left: Device Files + Search
-        left = ttk.Frame(paned, width=290)
-        paned.add(left, weight=1)
+        # Left: 2-tab Explorer (App Project | Device Files)
+        left_nb = ttk.Notebook(paned, width=290)
+        paned.add(left_nb, weight=1)
+        self._left_nb = left_nb
+
+        # Tab 1: Active Zeno App Project
+        app_tab = ttk.Frame(left_nb, padding=4)
+        app_tab.rowconfigure(0, weight=1)
+        app_tab.columnconfigure(0, weight=1)
+
+        self._app_tree = ttk.Treeview(app_tab, show="tree", height=10)
+        self._app_tree.grid(row=0, column=0, sticky="nsew")
+        self._app_tree.bind("<Double-1>", self._on_app_tree_double_click)
+
+        app_info = ttk.LabelFrame(app_tab, text="App Bundle", padding=6)
+        app_info.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+        app_info.columnconfigure(1, weight=1)
+
+        self._app_logo_canvas = tk.Canvas(
+            app_info, width=54, height=54, bg="#111723",
+            highlightthickness=1, highlightbackground="#263147",
+        )
+        self._app_logo_canvas.grid(row=0, column=0, rowspan=2, padx=(0, 8))
+        self._app_logo_canvas.bind("<Double-1>", lambda *_: self._open_logo_editor())
+
+        self._app_meta_lbl = ttk.Label(app_info, text="MyZenoApp", font=("Segoe UI", 9, "bold"))
+        self._app_meta_lbl.grid(row=0, column=1, sticky="w")
+        self._app_perm_lbl = ttk.Label(app_info, text="logo.bmp | display,touch", style="Muted.TLabel")
+        self._app_perm_lbl.grid(row=1, column=1, sticky="w")
+
+        ttk.Button(
+            app_info, text="Sync Script → UI Studio",
+            style="Accent.TButton", command=self._sync_script_to_studio,
+        ).grid(row=2, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+
+        # Tab 2: Device Files + Search
+        left = ttk.Frame(left_nb)
         left.rowconfigure(2, weight=1)
         left.columnconfigure(0, weight=1)
+
+        left_nb.add(app_tab, text="App Project")
+        left_nb.add(left, text="Device Files")
 
         hdr = ttk.Frame(left)
         hdr.grid(row=0, column=0, columnspan=2, sticky="ew", padx=6, pady=(6, 2))
@@ -186,9 +239,112 @@ class PythonScripterPanel(ttk.Frame):
         if self.bottom_nb.select() == str(self.device_terminal_tab):
             self.device_terminal_tab.on_activated()
 
-    # ── Public helper for UI Studio handoff ───────────────────────────────
+    # ── Public helper for UI Studio handoff & App Project sync ────────────
     def open_generated_code(self, title: str, code: str):
-        self.editor.open_generated_code(title, code)
+        self.app_project.script_code = code
+        self.open_project_file("script", content_override=code)
+
+    def _on_project_changed(self, source: str):
+        self._refresh_app_project_tree()
+        if source == "studio":
+            # If script/metadata tab is open and clean, keep its content fresh
+            for tab, kind in list(self._project_tab_kind.items()):
+                if tab not in self.editor._tabs or tab.is_dirty():
+                    continue
+                new_text = (
+                    self.app_project.script_code
+                    if kind == "script"
+                    else self.app_project.get_metadata_text()
+                )
+                if tab.text.get("1.0", "end-1c") != new_text:
+                    tab.text.delete("1.0", "end")
+                    tab.text.insert("1.0", new_text)
+                    tab.text.edit_modified(False)
+                    tab._set_dirty(False)
+                    tab._highlight()
+
+    def _refresh_app_project_tree(self):
+        if not hasattr(self, "_app_tree"):
+            return
+        self._app_tree.delete(*self._app_tree.get_children())
+        self._app_tree_kind.clear()
+        p = self.app_project
+        root_id = self._app_tree.insert("", "end", text=f"📦 {p.app_name}/", open=True)
+        py_id = self._app_tree.insert(root_id, "end", text=f"🐍 {p.script_filename}")
+        meta_id = self._app_tree.insert(root_id, "end", text="📄 metadata.txt")
+        logo_id = self._app_tree.insert(root_id, "end", text=f"🖼 {p.logo_filename}")
+        self._app_tree_kind[py_id] = "script"
+        self._app_tree_kind[meta_id] = "metadata"
+        self._app_tree_kind[logo_id] = "logo"
+
+        if hasattr(self, "_app_meta_lbl"):
+            self._app_meta_lbl.configure(text=p.app_name)
+        if hasattr(self, "_app_perm_lbl"):
+            self._app_perm_lbl.configure(text=f"{p.logo_filename} | {p.permissions}")
+        if hasattr(self, "_app_logo_canvas") and p.logo_bytes:
+            try:
+                from PIL import Image, ImageTk
+                img = Image.open(io.BytesIO(p.logo_bytes)).resize((50, 50), Image.NEAREST)
+                self._app_logo_tk = ImageTk.PhotoImage(img)
+                self._app_logo_canvas.delete("all")
+                self._app_logo_canvas.create_image(2, 2, anchor="nw", image=self._app_logo_tk)
+            except Exception:
+                pass
+
+    def _on_app_tree_double_click(self, event=None):
+        sel = self._app_tree.selection()
+        if not sel:
+            return
+        kind = self._app_tree_kind.get(sel[0])
+        if kind:
+            self.open_project_file(kind)
+
+    def open_project_file(self, kind: str, content_override: Optional[str] = None):
+        """Open <AppName>.py, metadata.txt, or Logo Editor from the shared App Project."""
+        if kind == "logo":
+            self._open_logo_editor()
+            return
+
+        title = self.app_project.script_filename if kind == "script" else "metadata.txt"
+        content = (
+            content_override
+            if content_override is not None
+            else (self.app_project.script_code if kind == "script" else self.app_project.get_metadata_text())
+        )
+        for tab, tkind in list(self._project_tab_kind.items()):
+            if tkind == kind and tab in self.editor._tabs:
+                self.editor.nb.select(tab)
+                if content_override is not None or not tab.is_dirty():
+                    tab.text.delete("1.0", "end")
+                    tab.text.insert("1.0", content)
+                    tab.text.edit_modified(False)
+                    tab._set_dirty(False)
+                    tab._highlight()
+                return
+
+        self.editor.open_generated_code(title, content)
+        tab = self.editor._get_active_tab()
+        if tab is not None:
+            self._project_tab_kind[tab] = kind
+
+    def _sync_script_to_studio(self):
+        """Push edited <AppName>.py & metadata.txt from Python Scripter back to UI Studio."""
+        for tab, kind in list(self._project_tab_kind.items()):
+            if tab not in self.editor._tabs:
+                continue
+            txt = tab.text.get("1.0", "end-1c")
+            if kind == "script":
+                self.app_project.script_code = txt
+            elif kind == "metadata":
+                self.app_project.parse_metadata_text(txt, source="scripter")
+        # Also if active tab isn't tagged yet but is a .py tab, sync its text
+        active = self.editor._get_active_tab()
+        if active is not None and active not in self._project_tab_kind:
+            self.app_project.script_code = active.text.get("1.0", "end-1c")
+        self.app_project.notify("scripter")
+        if self.on_sync_to_studio:
+            self.on_sync_to_studio()
+        self.console.append("[scripter] Synced script & metadata to UI Studio.", "INFO")
 
     # ── Serial Connection & Async Runner ──────────────────────────────────
     def _refresh_ports(self):
@@ -738,17 +894,42 @@ class PythonScripterPanel(ttk.Frame):
             self.console.append(f"[REPL error] {e}", "ERROR")
 
     def _open_logo_editor(self):
-        dlg = LogoEditorDialog(self, app_name="App")
+        dlg = LogoEditorDialog(
+            self,
+            app_name=self.app_project.app_name,
+            initial_bmp=self.app_project.logo_bytes,
+            initial_filename=self.app_project.logo_filename,
+        )
         self.wait_window(dlg)
+        if getattr(dlg, "result_bmp", None):
+            self.app_project.logo_bytes = dlg.result_bmp
+            self.app_project.logo_filename = getattr(dlg, "result_filename", "logo.bmp")
+            self.app_project.notify("scripter")
 
     def _open_app_builder(self):
         tab = self.editor._get_active_tab()
-        if not tab:
+        code = tab.text.get("1.0", "end-1c") if tab else self.app_project.script_code
+        if not code.strip():
             messagebox.showinfo("Build App", "Open or write a Python app script first.")
             return
-        code = tab.text.get("1.0", "end-1c")
-        default_name = Path(tab.file_path).stem if tab.file_path else "MyApp"
-        AppDeployDialog(self, app_name=default_name, code=code, device=self.device)
+        default_name = (
+            Path(tab.file_path).stem
+            if (tab and tab.file_path)
+            else self.app_project.app_name
+        )
+        AppDeployDialog(
+            self,
+            app_name=default_name,
+            code=code,
+            logo_bmp=self.app_project.logo_bytes,
+            logo_filename=self.app_project.logo_filename,
+            device=self.device,
+            on_logo_updated=lambda b, fn="logo.bmp": (
+                setattr(self.app_project, "logo_bytes", b),
+                setattr(self.app_project, "logo_filename", fn),
+                self.app_project.notify("scripter"),
+            ),
+        )
 
     def _send_interrupt(self):
         if not self.device.is_connected():

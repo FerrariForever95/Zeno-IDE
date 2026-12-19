@@ -8,6 +8,7 @@ Integrates:
   * MicroPython code generator producing Graphics.py-compatible Zeno OS apps
 """
 
+import io
 import json
 import textwrap
 import tkinter as tk
@@ -16,6 +17,7 @@ from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Callable, Optional
 
+from core.app_project import ZenoAppProject, parse_graphics_script
 from core.logging_util import get_logger
 from core.native_dialogs import ask_open_file, ask_save_file
 from core.paths import IDE_THEMES, get_ide_theme
@@ -257,6 +259,8 @@ class UIStudioPanel(ttk.Frame):
         on_repo_changed: Optional[Callable[[], None]] = None,
         device_provider: Optional[Callable[[], object]] = None,
         blocks_provider: Optional[Callable[[], object]] = None,
+        app_project: Optional[ZenoAppProject] = None,
+        on_open_project_file: Optional[Callable[[str], None]] = None,
     ):
         super().__init__(parent)
         self.repo_root = Path(repo_root)
@@ -264,8 +268,12 @@ class UIStudioPanel(ttk.Frame):
         self.on_repo_changed = on_repo_changed
         self.device_provider = device_provider
         self.blocks_provider = blocks_provider
-        self.logo_bmp_bytes: Optional[bytes] = None
-        self.logo_filename: str = "logo.bmp"
+        self.app_project = app_project or ZenoAppProject()
+        self.on_open_project_file = on_open_project_file
+        self.logo_bmp_bytes: Optional[bytes] = self.app_project.logo_bytes
+        self.logo_filename: str = self.app_project.logo_filename
+        self._proj_logo_tk = None
+        self._syncing_project = False
 
         self.screens: dict[str, StudioScreen] = {
             "Screen1": StudioScreen(name="Screen1", title="Screen 1"),
@@ -302,6 +310,8 @@ class UIStudioPanel(ttk.Frame):
         self._populate_inspector()
         self._refresh_elements_tree()
         self._redraw_canvas()
+        self._sync_to_project()
+        self.app_name_var.trace_add("write", lambda *_: self._sync_to_project())
 
     @property
     def widgets(self) -> list[StudioWidget]:
@@ -364,11 +374,57 @@ class UIStudioPanel(ttk.Frame):
     # ── Tab 1: Design Canvas ──────────────────────────────────────────────
     def _build_design_tab(self):
         self.design_tab.rowconfigure(0, weight=1)
-        self.design_tab.columnconfigure(1, weight=1)
+        self.design_tab.columnconfigure(2, weight=1)
+
+        # Far Left: App Project Explorer + App Info / Logo Card
+        proj_col = ttk.Frame(self.design_tab, width=195)
+        proj_col.grid(row=0, column=0, sticky="ns", padx=(4, 2), pady=4)
+        proj_col.grid_propagate(False)
+        proj_col.rowconfigure(0, weight=1)
+        proj_col.columnconfigure(0, weight=1)
+
+        proj_box = ttk.LabelFrame(proj_col, text="App Project", padding=4)
+        proj_box.grid(row=0, column=0, sticky="nsew", pady=(0, 4))
+        proj_box.rowconfigure(0, weight=1)
+        proj_box.columnconfigure(0, weight=1)
+
+        self._proj_tree = ttk.Treeview(proj_box, show="tree", height=10)
+        self._proj_tree.grid(row=0, column=0, sticky="nsew")
+        self._proj_tree.bind("<Double-1>", self._on_proj_tree_double_click)
+        self._proj_item_kind: dict[str, tuple[str, str]] = {}
+
+        info_box = ttk.LabelFrame(proj_col, text="App Info & Logo", padding=6)
+        info_box.grid(row=1, column=0, sticky="ew")
+        info_box.columnconfigure(1, weight=1)
+
+        self._proj_logo_canvas = tk.Canvas(
+            info_box, width=54, height=54, bg="#111723",
+            highlightthickness=1, highlightbackground="#263147",
+        )
+        self._proj_logo_canvas.grid(row=0, column=0, rowspan=3, padx=(0, 8), pady=(0, 4))
+        self._proj_logo_canvas.bind("<Double-1>", lambda *_: self._open_logo_editor())
+
+        self._info_app_lbl = ttk.Label(info_box, text="MyZenoApp", font=("Segoe UI", 9, "bold"))
+        self._info_app_lbl.grid(row=0, column=1, sticky="w")
+        self._info_meta_lbl = ttk.Label(info_box, text="logo.bmp", style="Muted.TLabel")
+        self._info_meta_lbl.grid(row=1, column=1, sticky="w")
+        self._info_counts_lbl = ttk.Label(info_box, text="1 scr | 0 wgt", style="Muted.TLabel")
+        self._info_counts_lbl.grid(row=2, column=1, sticky="w")
+
+        btn_row = ttk.Frame(info_box)
+        btn_row.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        btn_row.columnconfigure(0, weight=1)
+        btn_row.columnconfigure(1, weight=1)
+        ttk.Button(btn_row, text="Edit Script ▸", command=lambda: self._open_proj_item("script", "")).grid(
+            row=0, column=0, sticky="ew", padx=(0, 2)
+        )
+        ttk.Button(btn_row, text="Sync ◂ Script", command=self.sync_from_project_script).grid(
+            row=0, column=1, sticky="ew", padx=(2, 0)
+        )
 
         # Left: Compact 2-column Widget Palette
         pal = ttk.LabelFrame(self.design_tab, text="Widgets", padding=4)
-        pal.grid(row=0, column=0, sticky="ns", padx=(4, 2), pady=4)
+        pal.grid(row=0, column=1, sticky="ns", padx=(2, 2), pady=4)
 
         wgrid = ttk.Frame(pal)
         wgrid.pack(fill="x")
@@ -399,7 +455,7 @@ class UIStudioPanel(ttk.Frame):
         # Center: Stable 480x320 Canvas holder (debounced resize, zero jitter)
         self._resize_after_id = None
         self._canvas_holder = ttk.Frame(self.design_tab)
-        self._canvas_holder.grid(row=0, column=1, sticky="nsew", padx=4, pady=4)
+        self._canvas_holder.grid(row=0, column=2, sticky="nsew", padx=4, pady=4)
         self._canvas_holder.rowconfigure(0, weight=1)
         self._canvas_holder.columnconfigure(0, weight=1)
 
@@ -429,7 +485,7 @@ class UIStudioPanel(ttk.Frame):
 
         # Right: UI Elements Tree (top) + 2-tab Inspector (bottom)
         right_side = ttk.Frame(self.design_tab)
-        right_side.grid(row=0, column=2, sticky="ns", padx=(2, 4), pady=4)
+        right_side.grid(row=0, column=3, sticky="ns", padx=(2, 4), pady=4)
         right_side.rowconfigure(0, weight=1)
         right_side.rowconfigure(1, weight=1)
         right_side.columnconfigure(0, weight=1)
@@ -867,6 +923,147 @@ class UIStudioPanel(ttk.Frame):
         self._sync_blocks_palette()
         self._on_orientation_change()
 
+    # ── App Project Explorer & Bidirectional Sync ─────────────────────────
+    def _refresh_project_explorer(self):
+        if not hasattr(self, "_proj_tree"):
+            return
+        app_name = _safe_ident(self.app_name_var.get() or "MyZenoApp", "MyZenoApp")
+        logo_fn = self.logo_filename or "logo.bmp"
+        self._proj_tree.delete(*self._proj_tree.get_children())
+        self._proj_item_kind.clear()
+
+        root_id = self._proj_tree.insert("", "end", text=f"📦 {app_name}/", open=True)
+        py_id = self._proj_tree.insert(root_id, "end", text=f"🐍 {app_name}.py")
+        meta_id = self._proj_tree.insert(root_id, "end", text="📄 metadata.txt")
+        logo_id = self._proj_tree.insert(root_id, "end", text=f"🖼 {logo_fn}")
+        scr_dir = self._proj_tree.insert(root_id, "end", text="📱 screens/", open=True)
+        self._proj_item_kind[py_id] = ("script", f"{app_name}.py")
+        self._proj_item_kind[meta_id] = ("metadata", "metadata.txt")
+        self._proj_item_kind[logo_id] = ("logo", logo_fn)
+        for sname in self.screens:
+            sid = self._proj_tree.insert(scr_dir, "end", text=f"  {sname}")
+            self._proj_item_kind[sid] = ("screen", sname)
+
+        # Update App Info & Logo thumbnail
+        if hasattr(self, "_info_app_lbl"):
+            self._info_app_lbl.configure(text=app_name)
+        if hasattr(self, "_info_meta_lbl"):
+            self._info_meta_lbl.configure(text=f"{logo_fn} | {self.app_project.permissions}")
+        if hasattr(self, "_info_counts_lbl"):
+            total_w = sum(len(s.widgets) for s in self.screens.values())
+            self._info_counts_lbl.configure(text=f"{len(self.screens)} scr | {total_w} wgt")
+        if hasattr(self, "_proj_logo_canvas") and self.logo_bmp_bytes:
+            try:
+                from PIL import Image, ImageTk
+                img = Image.open(io.BytesIO(self.logo_bmp_bytes)).resize((50, 50), Image.NEAREST)
+                self._proj_logo_tk = ImageTk.PhotoImage(img)
+                self._proj_logo_canvas.delete("all")
+                self._proj_logo_canvas.create_image(2, 2, anchor="nw", image=self._proj_logo_tk)
+            except Exception:
+                pass
+
+    def _on_proj_tree_double_click(self, event=None):
+        sel = self._proj_tree.selection()
+        if not sel:
+            return
+        kind, arg = self._proj_item_kind.get(sel[0], ("", ""))
+        if kind:
+            self._open_proj_item(kind, arg)
+
+    def _open_proj_item(self, kind: str, arg: str):
+        if kind == "logo":
+            self._open_logo_editor()
+        elif kind == "screen" and arg in self.screens:
+            self._switch_screen(arg)
+        elif kind in ("script", "metadata"):
+            self._sync_to_project()
+            if self.on_open_project_file:
+                self.on_open_project_file(kind)
+
+    def _sync_to_project(self):
+        if getattr(self, "_syncing_project", False):
+            return
+        self._syncing_project = True
+        try:
+            self.app_project.app_name = self.app_name_var.get().strip() or "MyZenoApp"
+            self.app_project.author = self.app_author_var.get().strip() or "ZenoDev"
+            self.app_project.version = self.app_version_var.get().strip() or "1.0.0"
+            if self.logo_bmp_bytes:
+                self.app_project.logo_bytes = self.logo_bmp_bytes
+            self.app_project.logo_filename = self.logo_filename or "logo.bmp"
+            self.app_project.script_code = self.generate_code()
+            self.app_project.notify("studio")
+            self._refresh_project_explorer()
+        finally:
+            self._syncing_project = False
+
+    def refresh_from_project(self):
+        """Pull metadata/logo updates made in Python Scripter into UI Studio."""
+        if getattr(self, "_syncing_project", False):
+            return
+        self._syncing_project = True
+        try:
+            self.app_name_var.set(self.app_project.app_name)
+            self.app_author_var.set(self.app_project.author)
+            self.app_version_var.set(self.app_project.version)
+            self.logo_bmp_bytes = self.app_project.logo_bytes
+            self.logo_filename = self.app_project.logo_filename
+            self._refresh_project_explorer()
+        finally:
+            self._syncing_project = False
+
+    def sync_from_project_script(self):
+        """Parse the active <AppName>.py from app_project back into UI Studio screens/widgets."""
+        code = self.app_project.script_code
+        if not code.strip():
+            messagebox.showinfo("Sync from Script", "No script code in the active project yet.", parent=self)
+            return
+        parsed = parse_graphics_script(code)
+        if not parsed:
+            messagebox.showwarning(
+                "Sync from Script",
+                "Could not parse Graphics.py widgets from the script (check Python syntax).",
+                parent=self,
+            )
+            return
+        self._syncing_project = True
+        try:
+            if parsed.get("app_name"):
+                self.app_name_var.set(parsed["app_name"])
+            if parsed.get("app_author"):
+                self.app_author_var.set(parsed["app_author"])
+            if parsed.get("app_version"):
+                self.app_version_var.set(parsed["app_version"])
+            self.screens.clear()
+            for sdata in parsed["screens"]:
+                widgets = [StudioWidget(**wd) for wd in sdata.get("widgets", [])]
+                sname = sdata["name"]
+                self.screens[sname] = StudioScreen(
+                    name=sname,
+                    title=sdata.get("title", sname),
+                    theme=sdata.get("theme", "dark"),
+                    screen_bg=sdata.get("screen_bg", ""),
+                    taskbar_bg=sdata.get("taskbar_bg", ""),
+                    title_fg=sdata.get("title_fg", ""),
+                    taskbar_h=int(sdata.get("taskbar_h", TASKBAR_H)),
+                    orientation=sdata.get("orientation", "Landscape (480x320)"),
+                    exit_btn=bool(sdata.get("exit_btn", True)),
+                    widgets=widgets,
+                )
+            first = next(iter(self.screens))
+            self.screen_combo["values"] = list(self.screens.keys())
+            self.current_screen_name = first
+            self.screen_var.set(first)
+            self._load_screen_meta(self.screens[first])
+            self.selected = None
+            self._populate_inspector()
+            self._refresh_elements_tree()
+            self._sync_blocks_palette()
+            self._on_orientation_change()
+            self._refresh_project_explorer()
+        finally:
+            self._syncing_project = False
+
     # ── UI Elements Tree ──────────────────────────────────────────────────
     def _refresh_elements_tree(self):
         if not hasattr(self, "elements_tree"):
@@ -885,6 +1082,7 @@ class UIStudioPanel(ttk.Frame):
                 selected_iid = iid
         if selected_iid:
             self.elements_tree.selection_set(selected_iid)
+        self._sync_to_project()
 
     def _on_tree_select(self, event=None):
         sel = self.elements_tree.selection()
@@ -1664,6 +1862,7 @@ class UIStudioPanel(ttk.Frame):
         if getattr(dlg, "result_bmp", None):
             self.logo_bmp_bytes = dlg.result_bmp
             self.logo_filename = getattr(dlg, "result_filename", "logo.bmp")
+            self._sync_to_project()
 
     def _open_app_deploy(self):
         code = self.generate_code()
@@ -1679,6 +1878,7 @@ class UIStudioPanel(ttk.Frame):
             on_logo_updated=lambda b, fn="logo.bmp": (
                 setattr(self, "logo_bmp_bytes", b),
                 setattr(self, "logo_filename", fn),
+                self._sync_to_project(),
             ),
         )
 

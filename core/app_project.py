@@ -1,0 +1,358 @@
+"""
+app_project.py — Shared Zeno OS App Project & Bidirectional Script/UI Sync.
+
+Holds the active Zeno OS application bundle in memory:
+    <AppName>/
+        <AppName>.py
+        metadata.txt    (name=..., logo=..., permissions=...)
+        logo.<ext>      (50x50 bmp / png / jpg)
+
+Allows editing <AppName>.py and metadata.txt in Python Scripter while keeping
+UI Studio's Project Explorer, Logo preview, Metadata, and Visual Canvas in sync.
+"""
+
+import ast
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Optional
+
+from core.app_builder import (
+    DEFAULT_PERMISSIONS,
+    build_metadata_txt,
+    generate_default_logo_bmp,
+)
+
+
+def _eval_color_node(node: ast.AST) -> str:
+    """Best-effort convert a Graphics color AST node (gfx.color565(r,g,b) or constant) to '#rrggbb'."""
+    if isinstance(node, ast.Call):
+        func = node.func
+        attr = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+        if attr == "color565" and len(node.args) >= 3:
+            try:
+                r = int(ast.literal_eval(node.args[0]))
+                g = int(ast.literal_eval(node.args[1]))
+                b = int(ast.literal_eval(node.args[2]))
+                return f"#{max(0, min(255, r)):02x}{max(0, min(255, g)):02x}{max(0, min(255, b)):02x}"
+            except Exception:
+                return ""
+    if isinstance(node, ast.Attribute):
+        named = {
+            "BLACK": "#000000",
+            "WHITE": "#ffffff",
+            "GRAY": "#808080",
+            "RED": "#ff3b30",
+            "GREEN": "#34c759",
+            "BLUE": "#007aff",
+            "YELLOW": "#ffcc00",
+            "ORANGE": "#ff9500",
+            "CYAN": "#00ffff",
+            "MAGENTA": "#ff00ff",
+            "PURPLE": "#af52de",
+            "ACCENT_BLUE": "#0a84ff",
+            "ACCENT_GREEN": "#30d158",
+            "ACCENT_RED": "#ff453a",
+            "ACCENT_ORANGE": "#ff9f0a",
+        }
+        return named.get(node.attr, "")
+    return ""
+
+
+def _lit(node: Optional[ast.AST], default=None):
+    if node is None:
+        return default
+    try:
+        return ast.literal_eval(node)
+    except Exception:
+        return default
+
+
+def parse_graphics_script(code: str) -> Optional[dict]:
+    """
+    Parse a Graphics.py MicroPython script into screen + widget dicts
+    so edits made in Python Scripter can sync back into UI Studio.
+    Returns None if syntax is invalid or no UIWindow/widgets are found.
+    """
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return None
+
+    app_name = None
+    app_author = None
+    app_version = None
+    screens: list[dict] = []
+
+    _WIDGET_CLASS_MAP = {
+        "UIButton": "Button",
+        "UILabel": "Label",
+        "UIText": "Label",
+        "UIToggle": "Toggle",
+        "UISwitch": "Toggle",
+        "UICheckbox": "Checkbox",
+        "UISlider": "Slider",
+        "UIProgressBar": "ProgressBar",
+        "UICard": "Card",
+        "UIList": "List",
+        "UIDropdown": "Dropdown",
+        "UITabs": "Tabs",
+        "UITabBar": "Tabs",
+        "UIChart": "Chart",
+    }
+
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            tname = node.targets[0].id
+            val = _lit(node.value)
+            if tname == "APP_NAME" and isinstance(val, str):
+                app_name = val
+            elif tname == "APP_AUTHOR" and isinstance(val, str):
+                app_author = val
+            elif tname == "APP_VERSION" and isinstance(val, str):
+                app_version = val
+
+    def extract_screen_from_stmts(stmts: list[ast.stmt], default_name: str) -> Optional[dict]:
+        scr_meta = {
+            "name": default_name,
+            "title": default_name,
+            "theme": "dark",
+            "screen_bg": "",
+            "taskbar_bg": "",
+            "title_fg": "",
+            "taskbar_h": 35,
+            "orientation": "Landscape (480x320)",
+            "exit_btn": True,
+            "widgets": [],
+        }
+        found_window = False
+
+        for st in stmts:
+            # gfx.set_mode("light", ...)
+            if isinstance(st, ast.Expr) and isinstance(st.value, ast.Call):
+                call = st.value
+                attr = call.func.attr if isinstance(call.func, ast.Attribute) else ""
+                if attr == "set_mode" and call.args:
+                    m = _lit(call.args[0])
+                    if m in ("dark", "light"):
+                        scr_meta["theme"] = m
+                elif attr == "set_rotation" and call.args:
+                    rot = _lit(call.args[0])
+                    if rot in (0, 2):
+                        scr_meta["orientation"] = "Portrait (320x480)"
+
+            if not isinstance(st, ast.Assign) or not isinstance(st.value, ast.Call):
+                continue
+            call = st.value
+            cls_name = call.func.attr if isinstance(call.func, ast.Attribute) else getattr(call.func, "id", "")
+            kw = {k.arg: k.value for k in call.keywords if k.arg}
+
+            if cls_name == "UIWindow":
+                found_window = True
+                if "title" in kw:
+                    t = _lit(kw["title"])
+                    if isinstance(t, str):
+                        scr_meta["title"] = t
+                if "background" in kw:
+                    bg = _eval_color_node(kw["background"])
+                    if bg:
+                        scr_meta["screen_bg"] = "" if bg == "#000000" else bg
+                if "taskbar_color" in kw:
+                    scr_meta["taskbar_bg"] = _eval_color_node(kw["taskbar_color"])
+                if "title_color" in kw:
+                    scr_meta["title_fg"] = _eval_color_node(kw["title_color"])
+                if "taskbar_height" in kw:
+                    th = _lit(kw["taskbar_height"])
+                    if isinstance(th, int):
+                        scr_meta["taskbar_h"] = th
+                if "exit_button" in kw:
+                    eb = _lit(kw["exit_button"])
+                    if isinstance(eb, bool):
+                        scr_meta["exit_btn"] = eb
+                continue
+
+            wtype = _WIDGET_CLASS_MAP.get(cls_name)
+            if not wtype:
+                continue
+
+            vname = st.targets[0].id if (len(st.targets) == 1 and isinstance(st.targets[0], ast.Name)) else f"{wtype.lower()}_1"
+            args = call.args
+            x = int(_lit(args[1], 20) or 20) if len(args) > 1 else 20
+            y = int(_lit(args[2], 50) or 50) if len(args) > 2 else 50
+            w = 120
+            h = 30
+            label = ""
+            color = ""
+            extra: dict = {}
+
+            if wtype == "Label":
+                txt = _lit(args[3], "Label") if len(args) > 3 else _lit(kw.get("text"), "Label")
+                label = str(txt)
+                color = _eval_color_node(kw["color"]) if "color" in kw else ""
+                if "scale" in kw:
+                    extra["scale"] = int(_lit(kw["scale"], 1) or 1)
+                if "align" in kw:
+                    extra["align"] = str(_lit(kw["align"], "left") or "left")
+            elif wtype == "Checkbox":
+                txt = _lit(args[3], "Checkbox") if len(args) > 3 else _lit(kw.get("label"), "Checkbox")
+                label = str(txt)
+                color = _eval_color_node(kw["color"]) if "color" in kw else ""
+                if "value" in kw:
+                    extra["value"] = bool(_lit(kw["value"], False))
+                if "size" in kw:
+                    extra["size"] = int(_lit(kw["size"], 22) or 22)
+            else:
+                w = int(_lit(args[3], 120) or 120) if len(args) > 3 else 120
+                h = int(_lit(args[4], 30) or 30) if len(args) > 4 else 30
+                if wtype == "Button":
+                    txt = _lit(args[5], "Button") if len(args) > 5 else _lit(kw.get("text"), "Button")
+                    label = str(txt)
+                    color = _eval_color_node(kw["color"]) if "color" in kw else ""
+                    if "text_color" in kw:
+                        extra["text_color"] = _eval_color_node(kw["text_color"])
+                    if "radius" in kw:
+                        extra["radius"] = int(_lit(kw["radius"], 8) or 8)
+                    if "scale" in kw:
+                        extra["scale"] = int(_lit(kw["scale"], 1) or 1)
+                elif wtype == "Toggle":
+                    color = _eval_color_node(kw["on_color"]) if "on_color" in kw else ""
+                    if "value" in kw:
+                        extra["value"] = bool(_lit(kw["value"], False))
+                elif wtype == "Slider":
+                    color = _eval_color_node(kw["color"]) if "color" in kw else ""
+                    for k_name, dval in (("min_val", 0), ("max_val", 100), ("value", 50), ("step", 1)):
+                        if k_name in kw:
+                            extra[k_name] = int(_lit(kw[k_name], dval) or dval)
+                elif wtype == "ProgressBar":
+                    color = _eval_color_node(kw["color"]) if "color" in kw else ""
+                    for k_name, dval in (("value", 60), ("min_val", 0), ("max_val", 100), ("radius", 6)):
+                        if k_name in kw:
+                            extra[k_name] = int(_lit(kw[k_name], dval) or dval)
+                    if "show_percent" in kw:
+                        extra["show_percent"] = bool(_lit(kw["show_percent"], True))
+                elif wtype == "Card":
+                    label = str(_lit(kw.get("title"), "Card") or "Card")
+                    color = _eval_color_node(kw["bg"]) if "bg" in kw else ""
+                    if "border" in kw:
+                        extra["border"] = _eval_color_node(kw["border"])
+                    if "radius" in kw:
+                        extra["radius"] = int(_lit(kw["radius"], 10) or 10)
+                elif wtype == "List":
+                    items = _lit(kw.get("items"), ["Item 1", "Item 2", "Item 3"])
+                    if isinstance(items, list):
+                        extra["items"] = ", ".join(str(i) for i in items)
+                    if "item_h" in kw:
+                        extra["item_h"] = int(_lit(kw["item_h"], 30) or 30)
+                elif wtype == "Dropdown":
+                    opts = _lit(kw.get("options"), ["Option 1", "Option 2", "Option 3"])
+                    if isinstance(opts, list):
+                        extra["options"] = ", ".join(str(i) for i in opts)
+                    if "selected" in kw:
+                        extra["selected"] = int(_lit(kw["selected"], 0) or 0)
+                elif wtype == "Tabs":
+                    tabs = _lit(kw.get("tabs"), ["Tab 1", "Tab 2", "Tab 3"])
+                    if isinstance(tabs, list):
+                        extra["tabs"] = ", ".join(str(i) for i in tabs)
+                    if "selected" in kw:
+                        extra["selected"] = int(_lit(kw["selected"], 0) or 0)
+                elif wtype == "Chart":
+                    color = _eval_color_node(kw["color"]) if "color" in kw else ""
+                    data = _lit(kw.get("data"), [20, 45, 30, 75, 60])
+                    if isinstance(data, list):
+                        extra["data"] = ", ".join(str(i) for i in data)
+                    if "mode" in kw:
+                        extra["mode"] = str(_lit(kw["mode"], "line") or "line")
+                    for k_name, dval in (("min_val", 0), ("max_val", 100)):
+                        if k_name in kw:
+                            extra[k_name] = int(_lit(kw[k_name], dval) or dval)
+
+            scr_meta["widgets"].append({
+                "type": wtype,
+                "name": vname,
+                "x": x,
+                "y": y,
+                "w": w,
+                "h": h,
+                "label": label,
+                "color": color,
+                "extra": extra,
+            })
+
+        return scr_meta if (found_window or scr_meta["widgets"]) else None
+
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name.startswith("build_"):
+            sname = node.name[len("build_"):] or "Screen1"
+            parsed = extract_screen_from_stmts(node.body, sname)
+            if parsed:
+                screens.append(parsed)
+
+    if not screens:
+        top_parsed = extract_screen_from_stmts(tree.body, "Screen1")
+        if top_parsed:
+            screens.append(top_parsed)
+
+    if not screens:
+        return None
+
+    return {
+        "app_name": app_name,
+        "app_author": app_author,
+        "app_version": app_version,
+        "screens": screens,
+    }
+
+
+@dataclass
+class ZenoAppProject:
+    """Shared in-memory Zeno OS App Project synced between UI Studio & Python Scripter."""
+    app_name: str = "MyZenoApp"
+    author: str = "ZenoDev"
+    version: str = "1.0.0"
+    permissions: str = DEFAULT_PERMISSIONS
+    logo_bytes: Optional[bytes] = None
+    logo_filename: str = "logo.bmp"
+    script_code: str = ""
+    _listeners: list[Callable[[str], None]] = field(default_factory=list)
+
+    def __post_init__(self):
+        if self.logo_bytes is None:
+            self.logo_bytes = generate_default_logo_bmp(self.app_name)
+
+    def add_listener(self, fn: Callable[[str], None]):
+        if fn not in self._listeners:
+            self._listeners.append(fn)
+
+    def notify(self, source: str = "studio"):
+        for fn in list(self._listeners):
+            try:
+                fn(source)
+            except Exception:
+                pass
+
+    @property
+    def script_filename(self) -> str:
+        name = "".join(c if (c.isalnum() or c == "_") else "_" for c in (self.app_name or "MyZenoApp").strip())
+        return f"{name or 'MyZenoApp'}.py"
+
+    def get_metadata_text(self) -> str:
+        return build_metadata_txt(
+            self.app_name or "MyZenoApp",
+            self.permissions or DEFAULT_PERMISSIONS,
+            self.logo_filename or "logo.bmp",
+        )
+
+    def parse_metadata_text(self, text: str, source: str = "scripter"):
+        for line in text.splitlines():
+            line = line.strip()
+            if not line or "=" not in line:
+                continue
+            k, _, v = line.partition("=")
+            k = k.strip().lower()
+            v = v.strip()
+            if k == "name" and v:
+                self.app_name = v
+            elif k == "logo" and v:
+                self.logo_filename = Path(v).name or "logo.bmp"
+            elif k == "permissions" and v:
+                self.permissions = v
+        self.notify(source)

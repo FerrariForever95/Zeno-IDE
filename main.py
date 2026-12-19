@@ -34,6 +34,7 @@ from core.paths import (
     APP_NAME,
     APP_VERSION,
 )
+from core.app_project import ZenoAppProject
 from core.config_manager import ConfigManager
 from core.workspace_manager import WorkspaceManager
 from core.build_engine import BuildEngine
@@ -434,6 +435,9 @@ class ZenoIDE(tk.Tk):
         self._content_frame.rowconfigure(0, weight=1)
         self._content_frame.columnconfigure(0, weight=1)
 
+        # Shared Zeno OS App Project (synced across UI Studio, Blocks, Python Scripter)
+        self.app_project = ZenoAppProject()
+
         # Level 1 (Default): UI Studio
         self.ui_studio_panel = UIStudioPanel(
             self._content_frame,
@@ -442,6 +446,8 @@ class ZenoIDE(tk.Tk):
             on_repo_changed=lambda: self.project_explorer.refresh() if hasattr(self, "project_explorer") else None,
             device_provider=lambda: self.python_scripter_panel.device,
             blocks_provider=lambda: self.blocks_editor_panel,
+            app_project=self.app_project,
+            on_open_project_file=self._open_app_project_file_in_scripter,
         )
         self.ui_studio_panel.grid(row=0, column=0, sticky="nsew")
 
@@ -455,7 +461,12 @@ class ZenoIDE(tk.Tk):
         self.blocks_editor_panel.grid(row=0, column=0, sticky="nsew")
 
         # Level 3: Python Scripter (Thonny-style MicroPython IDE)
-        self.python_scripter_panel = PythonScripterPanel(self._content_frame, on_busy=self.set_busy)
+        self.python_scripter_panel = PythonScripterPanel(
+            self._content_frame,
+            on_busy=self.set_busy,
+            app_project=self.app_project,
+            on_sync_to_studio=self._sync_scripter_to_studio,
+        )
         self.python_scripter_panel.grid(row=0, column=0, sticky="nsew")
 
         # Level 4: OSBuilder (Original OSBuild firmware workspace)
@@ -656,6 +667,15 @@ class ZenoIDE(tk.Tk):
     def _send_studio_code_to_scripter(self, title: str, code: str):
         self.python_scripter_panel.open_generated_code(title, code)
         self._select_level("scripter")
+
+    def _open_app_project_file_in_scripter(self, kind: str):
+        self.python_scripter_panel.open_project_file(kind)
+        self._select_level("scripter")
+
+    def _sync_scripter_to_studio(self):
+        self.ui_studio_panel.refresh_from_project()
+        self.ui_studio_panel.sync_from_project_script()
+        self._select_level("studio")
 
     # ── Plugins ──────────────────────────────────────────────────────────
     def _load_plugins(self):

@@ -100,33 +100,33 @@ IDE_THEMES = {
         "console_fg": "#0f172a",
     },
     "dark": {
-        "bg": "#16181d",
-        "panel": "#1e2128",
-        "surface": "#262a33",
-        "surface_hover": "#2d323d",
-        "border": "#323744",
-        "fg": "#e6e9ef",
-        "muted": "#9aa2b1",
-        "nav_bg": "#111318",
-        "nav_fg": "#e6e9ef",
-        "accent": "#3b82f6",
-        "accent_hover": "#2563eb",
-        "select_bg": "#1d4ed8",
+        "bg": "#0b0f17",
+        "panel": "#111723",
+        "surface": "#1a2232",
+        "surface_hover": "#232d42",
+        "border": "#263147",
+        "fg": "#e6edf3",
+        "muted": "#8b949e",
+        "nav_bg": "#090d14",
+        "nav_fg": "#e6edf3",
+        "accent": "#2563eb",
+        "accent_hover": "#1d4ed8",
+        "select_bg": "#1e40af",
         "select_fg": "#ffffff",
-        "editor_bg": "#1e1e1e",
-        "editor_fg": "#d4d4d4",
-        "gutter_bg": "#1e1e1e",
-        "gutter_fg": "#5a5a5a",
-        "cursor": "#ffffff",
-        "console_bg": "#0c0c0c",
-        "console_fg": "#d4d4d4",
+        "editor_bg": "#0d1117",
+        "editor_fg": "#e6edf3",
+        "gutter_bg": "#0d1117",
+        "gutter_fg": "#484f58",
+        "cursor": "#58a6ff",
+        "console_bg": "#0a0e14",
+        "console_fg": "#d0d7de",
     },
 }
 
 
 def get_ide_theme() -> str:
-    mode = load_ide_settings().get("ide_theme", "light")
-    return mode if mode in IDE_THEMES else "light"
+    mode = load_ide_settings().get("ide_theme", "dark")
+    return mode if mode in IDE_THEMES else "dark"
 
 
 def set_ide_theme(mode: str):

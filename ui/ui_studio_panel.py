@@ -1613,6 +1613,7 @@ class UIStudioPanel(ttk.Frame):
         dy = ly - st["start_y"]
         snap = GRID_SIZE if self.snap_grid_var.get() else 1
 
+        prev_geom = (w.x, w.y, w.w, w.h)
         if st["mode"] == "move":
             sw, sh = self._screen_dims()
             nx = max(0, min(sw - w.w, st["orig_x"] + dx))
@@ -1626,11 +1627,12 @@ class UIStudioPanel(ttk.Frame):
             w.w = (nw // snap) * snap
             w.h = (nh // snap) * snap
 
-        self._populate_inspector()
-        self._redraw_canvas()
+        if (w.x, w.y, w.w, w.h) != prev_geom:
+            self._redraw_canvas()
 
     def _on_canvas_release(self, event):
         if self._drag_state is not None:
+            self._populate_inspector()
             self._refresh_elements_tree()
         self._drag_state = None
 

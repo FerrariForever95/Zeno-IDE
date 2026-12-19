@@ -10,12 +10,14 @@ Three tabs in one panel:
 """
 
 import os
+import queue
 import shlex
 import subprocess
 import threading
 import tkinter as tk
 from tkinter import ttk, messagebox
 
+from core.device_manager import MicroPythonDevice
 from core.logging_util import get_logger
 from core.paths import IDE_THEMES, get_ide_theme
 
@@ -51,6 +53,16 @@ class ScrollingText(tk.Text):
     def append(self, text: str, tag: str = None):
         self.configure(state="normal")
         self.insert("end", text + "\n", tag or ())
+        self.see("end")
+        self.configure(state="disabled")
+
+    def append_raw(self, text: str, tag: str = None):
+        """Append raw serial stream text without forcing a trailing newline."""
+        cleaned = text.replace("\r\n", "\n").replace("\r", "")
+        if not cleaned:
+            return
+        self.configure(state="normal")
+        self.insert("end", cleaned, tag or ())
         self.see("end")
         self.configure(state="disabled")
 
@@ -136,13 +148,16 @@ class TerminalTab(ttk.Frame):
 
 
 class SerialMonitorTab(ttk.Frame):
+    """Interactive MicroPython/Zeno OS serial terminal (matches Python Scripter REPL)."""
+
     def __init__(self, parent):
         super().__init__(parent)
         self.rowconfigure(1, weight=1)
         self.columnconfigure(0, weight=1)
-        self._serial = None
-        self._reader_thread = None
-        self._stop_flag = threading.Event()
+        self.device = MicroPythonDevice()
+        self._rx_queue: queue.Queue[str] = queue.Queue()
+        self._cmd_history: list[str] = []
+        self._hist_idx: int = -1
 
         top = ttk.Frame(self)
         top.grid(row=0, column=0, sticky="ew", padx=4, pady=4)
@@ -159,19 +174,38 @@ class SerialMonitorTab(ttk.Frame):
             width=8,
         ).pack(side="left", padx=4)
         self.connect_btn = ttk.Button(top, text="Connect", command=self._toggle_connect)
-        self.connect_btn.pack(side="left", padx=8)
+        self.connect_btn.pack(side="left", padx=6)
+        ttk.Button(top, text="Interrupt (Ctrl+C)", command=self._interrupt).pack(side="left", padx=2)
+        ttk.Button(top, text="Hard Reset", command=self._hard_reset).pack(side="left", padx=2)
         ttk.Button(top, text="Clear", command=lambda: self.output.clear()).pack(side="right", padx=4)
 
-        self.output = ScrollingText(self)
-        self.output.grid(row=1, column=0, sticky="nsew", padx=4, pady=(0, 4))
+        out_box = ttk.Frame(self)
+        out_box.grid(row=1, column=0, sticky="nsew", padx=4, pady=(0, 4))
+        out_box.rowconfigure(0, weight=1)
+        out_box.columnconfigure(0, weight=1)
+        self.output = ScrollingText(out_box)
+        self.output.grid(row=0, column=0, sticky="nsew")
+        sb = ttk.Scrollbar(out_box, command=self.output.yview)
+        sb.grid(row=0, column=1, sticky="ns")
+        self.output.configure(yscrollcommand=sb.set)
 
         tx_bar = ttk.Frame(self)
         tx_bar.grid(row=2, column=0, sticky="ew", padx=4, pady=(0, 4))
-        tx_bar.columnconfigure(0, weight=1)
+        tx_bar.columnconfigure(1, weight=1)
+        ttk.Label(tx_bar, text=">>>", font=("Consolas", 10, "bold")).grid(row=0, column=0, padx=(2, 6))
         self.tx_entry = ttk.Entry(tx_bar, font=("Consolas", 10))
-        self.tx_entry.grid(row=0, column=0, sticky="ew", padx=(0, 4))
+        self.tx_entry.grid(row=0, column=1, sticky="ew", padx=(0, 4))
         self.tx_entry.bind("<Return>", self._send_tx)
-        ttk.Button(tx_bar, text="Send", command=self._send_tx).grid(row=0, column=1)
+        self.tx_entry.bind("<Up>", self._hist_up)
+        self.tx_entry.bind("<Down>", self._hist_down)
+        ttk.Button(tx_bar, text="Send", command=self._send_tx).grid(row=0, column=2)
+
+        self.after(50, self._poll_rx)
+
+    @property
+    def _serial(self):
+        """Compatibility property for FlashFirmwareTab auto-disconnect."""
+        return self.device._ser if self.device.is_connected() else None
 
     def _refresh_ports(self):
         ports = list_serial_ports()
@@ -179,71 +213,95 @@ class SerialMonitorTab(ttk.Frame):
         if ports and self.port_var.get() not in ports:
             self.port_var.set(ports[0])
 
+    def _poll_rx(self):
+        try:
+            while True:
+                chunk = self._rx_queue.get_nowait()
+                self.output.append_raw(chunk)
+        except queue.Empty:
+            pass
+        if self.winfo_exists():
+            self.after(50, self._poll_rx)
+
+    def _hist_up(self, event=None):
+        if not self._cmd_history:
+            return "break"
+        if self._hist_idx < len(self._cmd_history) - 1:
+            self._hist_idx += 1
+        self.tx_entry.delete(0, "end")
+        self.tx_entry.insert(0, self._cmd_history[-(self._hist_idx + 1)])
+        return "break"
+
+    def _hist_down(self, event=None):
+        if self._hist_idx > 0:
+            self._hist_idx -= 1
+            self.tx_entry.delete(0, "end")
+            self.tx_entry.insert(0, self._cmd_history[-(self._hist_idx + 1)])
+        elif self._hist_idx == 0:
+            self._hist_idx = -1
+            self.tx_entry.delete(0, "end")
+        return "break"
+
     def _send_tx(self, event=None):
-        if self._serial is None:
+        if not self.device.is_connected():
+            self.output.append("[serial_monitor] Not connected.", "WARNING")
             return
         data = self.tx_entry.get()
         self.tx_entry.delete(0, "end")
+        if data.strip():
+            self._cmd_history.append(data)
+            self._hist_idx = -1
         try:
-            self._serial.write((data + "\r\n").encode())
+            self.device.send_repl_line(data)
         except Exception as e:
             self.output.append(f"[serial_monitor] TX error: {e}", "ERROR")
 
+    def _interrupt(self):
+        if not self.device.is_connected():
+            return
+        try:
+            self.device.interrupt()
+            self.output.append("[serial_monitor] Sent Ctrl+C.", "INFO")
+        except Exception as e:
+            self.output.append(f"[serial_monitor] Interrupt failed: {e}", "ERROR")
+
+    def _hard_reset(self):
+        if not self.device.is_connected():
+            return
+        try:
+            self.device.hard_reset()
+            self.output.append("[serial_monitor] Sent Hard Reset (import machine -> machine.reset()).", "INFO")
+            self.device.disconnect()
+            self.connect_btn.configure(text="Connect")
+        except Exception as e:
+            self.output.append(f"[serial_monitor] Hard Reset failed: {e}", "ERROR")
+
     def _toggle_connect(self):
-        if self._serial is not None:
+        if self.device.is_connected():
             self._disconnect()
         else:
             self._connect()
 
     def _connect(self):
-        try:
-            import serial  # pyserial
-        except ImportError:
-            self.output.append(
-                "[serial_monitor] pyserial not installed. Install with:\n"
-                "    pip install pyserial", "ERROR",
-            )
-            return
-        port = self.port_var.get()
+        port = self.port_var.get().strip()
         try:
             baud = int(self.baud_var.get() or 115200)
         except ValueError:
             self.output.append("[serial_monitor] Invalid baud rate", "ERROR")
             return
         try:
-            self._serial = serial.Serial(port, baud, timeout=1)
+            self.device.connect(port, baud)
+            self.device.start_stream(lambda text: self._rx_queue.put(text))
+            self.connect_btn.configure(text="Disconnect")
+            self.output.append(f"[serial_monitor] Connected to {port} @ {baud} baud", "INFO")
+            self.device.send_raw_bytes(b"\r\n")
         except Exception as e:
             self.output.append(f"[serial_monitor] Failed to open {port}: {e}", "ERROR")
-            self._serial = None
-            return
-
-        self.output.append(f"[serial_monitor] Connected to {port} @ {baud} baud")
-        self.connect_btn.configure(text="Disconnect")
-        self._stop_flag.clear()
-
-        def reader():
-            while not self._stop_flag.is_set() and self._serial:
-                try:
-                    line = self._serial.readline()
-                    if line:
-                        decoded = line.decode(errors="replace").rstrip()
-                        self.after(0, lambda d=decoded: self.output.append(d))
-                except Exception:
-                    break
-
-        self._reader_thread = threading.Thread(target=reader, daemon=True)
-        self._reader_thread.start()
 
     def _disconnect(self):
-        self._stop_flag.set()
-        if self._serial:
-            try:
-                self._serial.close()
-            except Exception:
-                pass
-        self._serial = None
+        self.device.disconnect()
         self.connect_btn.configure(text="Connect")
-        self.output.append("[serial_monitor] Disconnected")
+        self.output.append("[serial_monitor] Disconnected", "INFO")
 
 
 class FlashFirmwareTab(ttk.Frame):

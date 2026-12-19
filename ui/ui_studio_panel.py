@@ -321,40 +321,22 @@ class UIStudioPanel(ttk.Frame):
     def widgets(self, value: list[StudioWidget]):
         self.screens[self.current_screen_name].widgets = value
 
-    # ── Top Toolbar (Single clean, accessible row) ────────────────────────
+    # ── Top Toolbar (Clean App & Project actions; Screen options live on right) ─
     def _build_toolbar(self):
         bar = ttk.Frame(self)
         bar.grid(row=0, column=0, sticky="ew", padx=8, pady=(6, 4))
 
-        ttk.Label(bar, text="App:").pack(side="left", padx=(0, 3))
-        ttk.Entry(bar, textvariable=self.app_name_var, width=13).pack(side="left", padx=2)
+        ttk.Label(bar, text="App:").pack(side="left", padx=(0, 4))
+        ttk.Entry(bar, textvariable=self.app_name_var, width=14).pack(side="left", padx=2)
+        ttk.Button(bar, text="Logo...", command=self._open_logo_editor).pack(side="left", padx=(6, 2))
 
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=8)
 
-        self.screen_combo = ttk.Combobox(
-            bar, textvariable=self.screen_var,
-            values=list(self.screens.keys()), state="readonly", width=11,
-        )
-        self.screen_combo.pack(side="left", padx=2)
-        self.screen_combo.bind("<<ComboboxSelected>>", self._on_screen_selected)
-        ttk.Button(bar, text="+ Screen", command=self._new_screen).pack(side="left", padx=2)
-        ttk.Button(bar, text="− Screen", command=self._delete_screen).pack(side="left", padx=2)
-
-        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=8)
-
-        ttk.Button(
-            bar, text="App Bg...",
-            command=lambda: self._pick_screen_color(self.screen_bg_var, "#000000"),
-        ).pack(side="left", padx=2)
-        ttk.Button(bar, text="Logo...", command=self._open_logo_editor).pack(side="left", padx=2)
-        ttk.Checkbutton(bar, text="Snap 10px", variable=self.snap_grid_var,
-                        command=self._redraw_canvas).pack(side="left", padx=6)
+        ttk.Button(bar, text="Save .zui", command=self._save_design).pack(side="left", padx=2)
+        ttk.Button(bar, text="Load .zui", command=self._load_design).pack(side="left", padx=2)
 
         ttk.Button(bar, text="Deploy to Device...", style="Accent.TButton", command=self._open_app_deploy).pack(side="right", padx=2)
-        ttk.Button(bar, text="Open in Scripter", command=self._send_to_editor).pack(side="right", padx=2)
         ttk.Button(bar, text="Save .py...", command=self._save_to_repo).pack(side="right", padx=2)
-        ttk.Button(bar, text="Load .zui", command=self._load_design).pack(side="right", padx=2)
-        ttk.Button(bar, text="Save .zui", command=self._save_design).pack(side="right", padx=2)
 
     # ── Main Notebook (Design / Generated Code) ───────────────────────────
     def _build_notebook(self):
@@ -422,20 +404,31 @@ class UIStudioPanel(ttk.Frame):
             row=0, column=1, sticky="ew", padx=(2, 0)
         )
 
-        # Left: Compact 2-column Widget Palette
-        pal = ttk.LabelFrame(self.design_tab, text="Widgets", padding=4)
+        # Left: Categorized Widget Palette + Edit Actions
+        pal = ttk.LabelFrame(self.design_tab, text="Widgets", padding=6)
         pal.grid(row=0, column=1, sticky="ns", padx=(2, 2), pady=4)
 
-        wgrid = ttk.Frame(pal)
-        wgrid.pack(fill="x")
-        for idx, wtype in enumerate(WIDGET_DEFAULTS):
+        ttk.Label(pal, text="Controls", style="Muted.TLabel").pack(anchor="w", padx=2, pady=(0, 2))
+        cgrid = ttk.Frame(pal)
+        cgrid.pack(fill="x")
+        for idx, wtype in enumerate(["Button", "Label", "Toggle", "Checkbox", "Slider", "ProgressBar"]):
             ttk.Button(
-                wgrid, text=wtype, width=10,
+                cgrid, text=wtype, width=10,
+                command=lambda wt=wtype: self._add_widget(wt),
+            ).grid(row=idx // 2, column=idx % 2, sticky="ew", padx=2, pady=2)
+
+        ttk.Label(pal, text="Containers & Data", style="Muted.TLabel").pack(anchor="w", padx=2, pady=(8, 2))
+        dgrid = ttk.Frame(pal)
+        dgrid.pack(fill="x")
+        for idx, wtype in enumerate(["Card", "List", "Dropdown", "Tabs", "Chart", "Divider"]):
+            ttk.Button(
+                dgrid, text=wtype, width=10,
                 command=lambda wt=wtype: self._add_widget(wt),
             ).grid(row=idx // 2, column=idx % 2, sticky="ew", padx=2, pady=2)
 
         ttk.Separator(pal, orient="horizontal").pack(fill="x", padx=2, pady=8)
 
+        ttk.Label(pal, text="Actions", style="Muted.TLabel").pack(anchor="w", padx=2, pady=(0, 2))
         agrid = ttk.Frame(pal)
         agrid.pack(fill="x")
         actions = [
@@ -483,19 +476,45 @@ class UIStudioPanel(ttk.Frame):
         self.canvas.bind("<Shift-Up>", lambda *_: self._nudge(0, -10))
         self.canvas.bind("<Shift-Down>", lambda *_: self._nudge(0, 10))
 
-        # Right: UI Elements Tree (top) + 2-tab Inspector (bottom)
+        # Right: Screen Options (top) + UI Elements Tree (middle) + 2-tab Inspector (bottom)
         right_side = ttk.Frame(self.design_tab)
         right_side.grid(row=0, column=3, sticky="ns", padx=(2, 4), pady=4)
-        right_side.rowconfigure(0, weight=1)
         right_side.rowconfigure(1, weight=1)
+        right_side.rowconfigure(2, weight=1)
         right_side.columnconfigure(0, weight=1)
 
+        scr_box = ttk.LabelFrame(right_side, text="Screen Options", padding=6)
+        scr_box.grid(row=0, column=0, sticky="ew", pady=(0, 4))
+        scr_box.columnconfigure(0, weight=1)
+
+        scr_row1 = ttk.Frame(scr_box)
+        scr_row1.grid(row=0, column=0, sticky="ew")
+        self.screen_combo = ttk.Combobox(
+            scr_row1, textvariable=self.screen_var,
+            values=list(self.screens.keys()), state="readonly", width=13,
+        )
+        self.screen_combo.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self.screen_combo.bind("<<ComboboxSelected>>", self._on_screen_selected)
+        ttk.Button(scr_row1, text="+", width=3, command=self._new_screen).pack(side="left", padx=1)
+        ttk.Button(scr_row1, text="−", width=3, command=self._delete_screen).pack(side="left", padx=1)
+
+        scr_row2 = ttk.Frame(scr_box)
+        scr_row2.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+        ttk.Checkbutton(
+            scr_row2, text="Snap 10px", variable=self.snap_grid_var,
+            command=self._redraw_canvas,
+        ).pack(side="left")
+        ttk.Button(
+            scr_row2, text="App Bg...",
+            command=lambda: self._pick_screen_color(self.screen_bg_var, "#000000"),
+        ).pack(side="right")
+
         tree_box = ttk.LabelFrame(right_side, text="UI Elements")
-        tree_box.grid(row=0, column=0, sticky="nsew", pady=(0, 4))
+        tree_box.grid(row=1, column=0, sticky="nsew", pady=(0, 4))
         tree_box.rowconfigure(0, weight=1)
         tree_box.columnconfigure(0, weight=1)
 
-        self.elements_tree = ttk.Treeview(tree_box, show="tree", height=9)
+        self.elements_tree = ttk.Treeview(tree_box, show="tree", height=8)
         self.elements_tree.grid(row=0, column=0, sticky="nsew", padx=(4, 0), pady=4)
         etsb = ttk.Scrollbar(tree_box, orient="vertical", command=self.elements_tree.yview)
         etsb.grid(row=0, column=1, sticky="ns", pady=4)
@@ -504,7 +523,7 @@ class UIStudioPanel(ttk.Frame):
         self.elements_tree.bind("<Double-Button-1>", self._on_tree_double_click)
 
         insp_nb = ttk.Notebook(right_side)
-        insp_nb.grid(row=1, column=0, sticky="nsew")
+        insp_nb.grid(row=2, column=0, sticky="nsew")
 
         insp = ttk.Frame(insp_nb, padding=4)
         screen_tab = ttk.Frame(insp_nb, padding=4)

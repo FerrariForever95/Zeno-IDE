@@ -66,13 +66,6 @@ class BlocksEditorPanel(ttk.Frame):
                 command=self.on_deploy_app,
             ).pack(side="right", padx=2)
 
-        if self.on_send_to_scripter is not None:
-            ttk.Button(
-                bar,
-                text="Open in Python Scripter ▸",
-                command=self.on_send_to_scripter,
-            ).pack(side="right", padx=4)
-
         # Main workspace: Palette (left) + Block Canvas (right)
         paned = ttk.Panedwindow(self, orient="horizontal")
         paned.grid(row=1, column=0, sticky="nsew")

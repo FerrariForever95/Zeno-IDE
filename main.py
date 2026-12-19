@@ -91,7 +91,7 @@ class ZenoIDE(tk.Tk):
         self._build_layout()
         self._bind_shortcuts()
         self._load_plugins()
-        self._auto_load_idf()
+        self.after(800, self._auto_load_idf)
         self.after(150, self.ui_studio_panel.show_startup_dialog)
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)

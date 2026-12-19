@@ -982,7 +982,6 @@ class UIStudioPanel(ttk.Frame):
                 self._proj_logo_tk = ImageTk.PhotoImage(img)
                 self._proj_logo_canvas.delete("all")
                 self._proj_logo_canvas.create_image(2, 2, anchor="nw", image=self._proj_logo_tk)
-                self._proj_logo_canvas.update_idletasks()
             except Exception:
                 pass
 

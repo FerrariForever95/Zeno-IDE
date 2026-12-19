@@ -43,6 +43,7 @@ class LogoEditorDialog(tk.Toplevel):
         self.result_bmp: Optional[bytes] = None
         self.result_filename: str = initial_filename or "logo.bmp"
         self._undo_stack = []
+        self._redo_stack = []
         self._tk_preview = None
         self._tk_actual = None
 
@@ -74,6 +75,12 @@ class LogoEditorDialog(tk.Toplevel):
         self._render()
         self.bind("<Control-s>", lambda *_: self._confirm())
         self.bind("<Control-S>", lambda *_: self._confirm())
+        self.bind("<Control-z>", lambda *_: self._undo())
+        self.bind("<Control-Z>", lambda *_: self._undo())
+        self.bind("<Control-y>", lambda *_: self._redo())
+        self.bind("<Control-Y>", lambda *_: self._redo())
+        self.bind("<Control-Shift-Z>", lambda *_: self._redo())
+        self.bind("<Control-Shift-z>", lambda *_: self._redo())
         self.update_idletasks()
         self.grab_set()
 
@@ -109,7 +116,10 @@ class LogoEditorDialog(tk.Toplevel):
         ttk.Separator(tools, orient="horizontal").pack(fill="x", pady=6)
         ttk.Button(tools, text="Resize 50×50", command=lambda: self._resize(50, 50)).pack(fill="x", pady=2)
         ttk.Button(tools, text="Custom Resize...", command=self._custom_resize).pack(fill="x", pady=2)
-        ttk.Button(tools, text="Undo", command=self._undo).pack(fill="x", pady=(6, 2))
+        ur_row = ttk.Frame(tools)
+        ur_row.pack(fill="x", pady=(6, 2))
+        ttk.Button(ur_row, text="Undo", command=self._undo, width=7).pack(side="left", fill="x", expand=True, padx=(0, 2))
+        ttk.Button(ur_row, text="Redo", command=self._redo, width=7).pack(side="left", fill="x", expand=True, padx=(2, 0))
 
         # Center canvas
         center = ttk.Frame(self, padding=8)
@@ -153,10 +163,19 @@ class LogoEditorDialog(tk.Toplevel):
         self._undo_stack.append(self.image.copy())
         if len(self._undo_stack) > 25:
             self._undo_stack.pop(0)
+        self._redo_stack.clear()
 
     def _undo(self):
         if self._undo_stack:
+            self._redo_stack.append(self.image.copy())
             self.image = self._undo_stack.pop()
+            self._crop_rect = None
+            self._render()
+
+    def _redo(self):
+        if self._redo_stack:
+            self._undo_stack.append(self.image.copy())
+            self.image = self._redo_stack.pop()
             self._crop_rect = None
             self._render()
 

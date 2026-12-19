@@ -152,12 +152,12 @@ class ZenoIDE(tk.Tk):
         style.configure("TLabel", background=t["panel"], foreground=t["fg"])
         style.configure("Muted.TLabel", background=t["panel"], foreground=t["muted"])
         style.configure("TButton", background=t["panel"], foreground=t["fg"],
-                        borderwidth=0, relief="flat", padding=(10, 4))
+                        borderwidth=0, relief="flat", padding=(6, 3))
         style.map("TButton",
                   background=[("active", t["panel"]), ("pressed", t["panel"])],
                   foreground=[("active", "#ffffff"), ("pressed", "#ffffff"), ("disabled", t["muted"])])
         style.configure("Accent.TButton", background=t["panel"], foreground="#ffffff",
-                        borderwidth=0, relief="flat", padding=(12, 4))
+                        borderwidth=0, relief="flat", padding=(8, 3))
         style.map("Accent.TButton",
                   background=[("active", t["panel"]), ("pressed", t["panel"])],
                   foreground=[("active", "#ffffff"), ("pressed", "#ffffff"), ("disabled", t["muted"])])
@@ -200,9 +200,9 @@ class ZenoIDE(tk.Tk):
         if not hasattr(self, "_rounded_btn_imgs"):
             self._rounded_btn_imgs = {}
 
-        def make_pill(fill_hex: str, border_hex: str, radius: int = 7):
+        def make_pill(fill_hex: str, border_hex: str, radius: int = 6):
             scale = 2
-            w, h = 36 * scale, 28 * scale
+            w, h = 28 * scale, 24 * scale
             r = radius * scale
             img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
             draw = ImageDraw.Draw(img)
@@ -213,7 +213,7 @@ class ZenoIDE(tk.Tk):
                 outline=border_hex,
                 width=scale if border_hex else 0,
             )
-            img = img.resize((36, 28), Image.LANCZOS)
+            img = img.resize((28, 24), Image.LANCZOS)
             return ImageTk.PhotoImage(img)
 
         btn_el = f"RoundedBtn.{mode}"
@@ -232,7 +232,7 @@ class ZenoIDE(tk.Tk):
                 ("pressed", imgs[2]),
                 ("active", imgs[1]),
                 ("disabled", imgs[3]),
-                border=9, sticky="nswe",
+                border=7, sticky="nswe",
             )
 
         if acc_el not in style.element_names():
@@ -248,34 +248,26 @@ class ZenoIDE(tk.Tk):
                 ("pressed", imgs[2]),
                 ("active", imgs[1]),
                 ("disabled", imgs[3]),
-                border=9, sticky="nswe",
+                border=7, sticky="nswe",
             )
 
         style.layout("TButton", [
-            (btn_el, {
+            (btn_el, {"sticky": "nswe"}),
+            ("Button.padding", {
                 "sticky": "nswe",
                 "children": [
-                    ("Button.padding", {
-                        "sticky": "nswe",
-                        "children": [
-                            ("Button.label", {"sticky": "nswe"})
-                        ],
-                    })
+                    ("Button.label", {"sticky": "nswe"})
                 ],
-            })
+            }),
         ])
         style.layout("Accent.TButton", [
-            (acc_el, {
+            (acc_el, {"sticky": "nswe"}),
+            ("Button.padding", {
                 "sticky": "nswe",
                 "children": [
-                    ("Button.padding", {
-                        "sticky": "nswe",
-                        "children": [
-                            ("Button.label", {"sticky": "nswe"})
-                        ],
-                    })
+                    ("Button.label", {"sticky": "nswe"})
                 ],
-            })
+            }),
         ])
 
     def _toggle_ide_theme(self):

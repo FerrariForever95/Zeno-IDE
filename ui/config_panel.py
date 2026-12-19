@@ -122,9 +122,17 @@ class ConfigPanel(ttk.Frame):
             values=PSRAM_MODES, state="readonly"))
 
         self._board_vars["partition_table"] = tk.StringVar(value=bc.get("partition_table", ""))
-        add_row(3, "Partition Table:", ttk.Combobox(
-            form, textvariable=self._board_vars["partition_table"],
-            values=["partitions-4MiBplus.csv", "partitions-8MiBplus-ota.csv"], state="readonly"))
+        pt_row = ttk.Frame(form)
+        pt_row.grid(row=3, column=1, sticky="ew", padx=4, pady=6)
+        ttk.Label(form, text="Partition Table:").grid(row=3, column=0, sticky="w", padx=4, pady=6)
+        self._partition_combo = ttk.Combobox(
+            pt_row, textvariable=self._board_vars["partition_table"],
+            values=self._discover_partition_tables(bc.get("partition_table", "")),
+            state="readonly",
+            postcommand=self._refresh_partition_tables,
+        )
+        self._partition_combo.pack(side="left", fill="x", expand=True)
+        ttk.Button(pt_row, text="↻", width=3, command=self._refresh_partition_tables).pack(side="left", padx=(4, 0))
 
         self._board_vars["optimization"] = tk.StringVar(value=bc.get("optimization", "-O2"))
         add_row(4, "Optimization:", ttk.Combobox(
@@ -175,6 +183,34 @@ class ConfigPanel(ttk.Frame):
                 overrides[k.strip()] = v.strip()
         profile.board_config["sdkconfig_overrides"] = overrides
 
+    def _discover_partition_tables(self, current: str = "") -> list[str]:
+        """Scan port_dir (and board_dir) for all partition table .csv files."""
+        found: list[str] = []
+        seen: set[str] = set()
+        search_dirs = []
+        if self.layout:
+            if getattr(self.layout, "port_dir", None):
+                search_dirs.append(self.layout.port_dir)
+            if getattr(self.layout, "board_dir", None):
+                search_dirs.append(self.layout.board_dir)
+        for d in search_dirs:
+            try:
+                if d.is_dir():
+                    for p in sorted(d.glob("*.csv"), key=lambda x: x.name.lower()):
+                        if p.name not in seen:
+                            seen.add(p.name)
+                            found.append(p.name)
+            except Exception:
+                pass
+        if current and current not in seen:
+            found.append(current)
+        return found or ["partitions-4MiBplus.csv", "partitions-8MiBplus-ota.csv"]
+
+    def _refresh_partition_tables(self):
+        if hasattr(self, "_partition_combo"):
+            cur = self._board_vars.get("partition_table", tk.StringVar()).get()
+            self._partition_combo["values"] = self._discover_partition_tables(cur)
+
     def _on_target_board_change(self, *args):
         """Called when target board selection changes."""
         # Update layout with new board settings
@@ -182,6 +218,7 @@ class ConfigPanel(ttk.Frame):
         if new_board and self.layout:
             try:
                 self.layout.set_board(new_board)
+                self._refresh_partition_tables()
                 # Update status bar in main window if accessible
                 if self._update_status_callback:
                     self._update_status_callback()

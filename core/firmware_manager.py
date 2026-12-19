@@ -83,6 +83,7 @@ class FirmwareManager:
             "bootloader.bin": self.layout.fw_bootloader,
             "partition-table.bin": self.layout.fw_partition,
             "micropython.bin": self.layout.fw_micropython,
+            "firmware-merged.bin": self.layout.build_dir / "firmware-merged.bin",
         }
         copied = {}
         for name, src in binaries.items():
@@ -92,6 +93,13 @@ class FirmwareManager:
                 copied[name] = dst.stat().st_size
             else:
                 log.warning(f"Expected firmware artifact missing: {src}")
+
+        # ── Also copy merged image to OSBuild/firmware_releases/<name>/<name>.bin
+        merged_src = self.layout.build_dir / "firmware-merged.bin"
+        if merged_src.exists():
+            rel_dir = self.layout.repo / "firmware_releases" / firmware_name
+            rel_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(merged_src, rel_dir / f"{firmware_name}.bin")
 
         # ── Copy sdkconfig if present ────────────────────────────────────
         if self.layout.build_sdkconfig.exists():

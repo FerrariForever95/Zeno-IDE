@@ -624,7 +624,16 @@ class ZenoIDE(tk.Tk):
         def on_done(rc: int, duration: float):
             self.after(0, lambda: self._on_build_done(rc, duration, profile))
 
-        self.build_engine.run_build(profile, clean, on_line, on_done)
+        def on_progress(done: int, total: int, _detail: str):
+            pct = min(99, int(done * 100 / max(1, total)))
+            self.after(
+                0,
+                lambda d=done, t=total, p=pct: self._top_status_lbl.configure(
+                    text=f"Building [{d}/{t}] ({p}%)"
+                ),
+            )
+
+        self.build_engine.run_build(profile, clean, on_line, on_done, on_progress=on_progress)
 
     def _on_build_done(self, rc: int, duration: float, profile):
         self.set_busy(False, "Build succeeded" if rc == 0 else "Build failed")

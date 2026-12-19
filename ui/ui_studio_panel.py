@@ -1190,6 +1190,29 @@ class UIStudioPanel(ttk.Frame):
         for w in self.widgets:
             self._draw_widget(w, t)
 
+    def _draw_rounded_rect(self, x1: float, y1: float, x2: float, y2: float, r: float,
+                           fill: str = "", outline: str = "", width: int = 1):
+        c = self.canvas
+        r = max(0.0, min(r, (x2 - x1) / 2.0, (y2 - y1) / 2.0))
+        if r <= 0.5:
+            c.create_rectangle(x1, y1, x2, y2, fill=fill, outline=outline, width=width)
+            return
+        pts = [
+            x1 + r, y1, x1 + r, y1,
+            x2 - r, y1, x2 - r, y1,
+            x2, y1,
+            x2, y1 + r, x2, y1 + r,
+            x2, y2 - r, x2, y2 - r,
+            x2, y2,
+            x2 - r, y2, x2 - r, y2,
+            x1 + r, y2, x1 + r, y2,
+            x1, y2,
+            x1, y2 - r, x1, y2 - r,
+            x1, y1 + r, x1, y1 + r,
+            x1, y1,
+        ]
+        c.create_polygon(pts, smooth=True, fill=fill, outline=outline, width=width)
+
     def _draw_widget(self, w: StudioWidget, t: dict):
         c = self.canvas
         s = self._scale
@@ -1203,7 +1226,8 @@ class UIStudioPanel(ttk.Frame):
             tcol = ex.get("text_color", "")
             fg = tcol if _hex_to_rgb_tuple(tcol) else "#ffffff"
             sc = max(1, int(ex.get("scale", 1) or 1))
-            c.create_rectangle(x, y, x + ww, y + hh, fill=fill, outline=t["border"])
+            rad = max(0, int(ex.get("radius", 8) if ex.get("radius", 8) != "" else 8)) * s
+            self._draw_rounded_rect(x, y, x + ww, y + hh, rad, fill=fill, outline=t["border"])
             c.create_text(x + ww / 2, y + hh / 2, text=w.label, fill=fg, font=("Consolas", fs * sc, "bold"))
         elif w.type == "Label":
             sc = max(1, int(ex.get("scale", 1) or 1))
@@ -1218,7 +1242,7 @@ class UIStudioPanel(ttk.Frame):
         elif w.type == "Toggle":
             val = bool(ex.get("value", False))
             fill = (col or t["success"]) if val else t["surface_alt"]
-            c.create_rectangle(x, y, x + ww, y + hh, fill=fill, outline=t["border"])
+            self._draw_rounded_rect(x, y, x + ww, y + hh, min(ww, hh) / 2.0, fill=fill, outline=t["border"])
             r = min(ww, hh) / 2 - 2 * s
             kx = (x + ww - 4 * s - r) if val else (x + 4 * s + r)
             c.create_oval(kx - r, y + hh / 2 - r, kx + r, y + hh / 2 + r, fill="#ffffff", outline="")
@@ -1226,7 +1250,7 @@ class UIStudioPanel(ttk.Frame):
             val = bool(ex.get("value", False))
             bs = min(int(ex.get("size", 22) or 22) * s, hh)
             box_fill = (col or t["accent"]) if val else t["surface"]
-            c.create_rectangle(x, y, x + bs, y + bs, fill=box_fill, outline=col or t["border"])
+            self._draw_rounded_rect(x, y, x + bs, y + bs, max(3 * s, bs / 5.0), fill=box_fill, outline=col or t["border"])
             if val:
                 c.create_line(x + bs * 0.25, y + bs * 0.5, x + bs * 0.42, y + bs * 0.75,
                               x + bs * 0.78, y + bs * 0.25, fill="#ffffff", width=max(2, int(2 * s)))
@@ -1258,16 +1282,18 @@ class UIStudioPanel(ttk.Frame):
                 mx = mn + 1
             val = max(mn, min(mx, float(ex.get("value", 60))))
             ratio = (val - mn) / (mx - mn)
-            c.create_rectangle(x, y, x + ww, y + hh, fill=t["surface_alt"], outline=t["border"])
+            rad = max(0, int(ex.get("radius", 6) if ex.get("radius", 6) != "" else 6)) * s
+            self._draw_rounded_rect(x, y, x + ww, y + hh, rad, fill=t["surface_alt"], outline=t["border"])
             if ratio > 0:
-                c.create_rectangle(x, y, x + ww * ratio, y + hh, fill=col or t["success"], outline="")
+                self._draw_rounded_rect(x, y, x + ww * ratio, y + hh, min(rad, (ww * ratio) / 2.0), fill=col or t["success"], outline="")
             if ex.get("show_percent", True):
                 c.create_text(x + ww / 2, y + hh / 2, text=f"{int(round(ratio * 100))}%",
                               fill=t["text"], font=("Consolas", max(7, fs - 1)))
         elif w.type == "Card":
             bcol = ex.get("border", "")
             outline = bcol if _hex_to_rgb_tuple(bcol) else t["border"]
-            c.create_rectangle(x, y, x + ww, y + hh, fill=col or t["surface"], outline=outline)
+            rad = max(0, int(ex.get("radius", 10) if ex.get("radius", 10) != "" else 10)) * s
+            self._draw_rounded_rect(x, y, x + ww, y + hh, rad, fill=col or t["surface"], outline=outline)
             c.create_text(x + 8 * s, y + 10 * s, text=w.label or "Card", fill=t["text"], anchor="w", font=("Consolas", fs, "bold"))
             c.create_line(x + 6 * s, y + 22 * s, x + ww - 6 * s, y + 22 * s, fill=outline)
         elif w.type == "List":
@@ -1281,17 +1307,17 @@ class UIStudioPanel(ttk.Frame):
         elif w.type == "Dropdown":
             opts = _parse_items(ex.get("options", "Option 1, Option 2, Option 3")) or ["Option 1"]
             sel_idx = max(0, min(len(opts) - 1, int(ex.get("selected", 0) or 0)))
-            c.create_rectangle(x, y, x + ww, y + hh, fill=t["surface_alt"], outline=t["border"])
+            self._draw_rounded_rect(x, y, x + ww, y + hh, 6 * s, fill=t["surface_alt"], outline=t["border"])
             c.create_text(x + 10 * s, y + hh / 2, text=opts[sel_idx], fill=t["text"], anchor="w", font=("Consolas", fs))
             c.create_text(x + ww - 14 * s, y + hh / 2, text="▼", fill=t["text"], font=("Consolas", max(7, fs - 1)))
         elif w.type == "Tabs":
             tabs = _parse_items(ex.get("tabs", "Tab 1, Tab 2, Tab 3")) or ["Tab 1", "Tab 2"]
             sel_idx = max(0, min(len(tabs) - 1, int(ex.get("selected", 0) or 0)))
-            c.create_rectangle(x, y, x + ww, y + hh, fill=t["surface"], outline=t["border"])
+            self._draw_rounded_rect(x, y, x + ww, y + hh, 6 * s, fill=t["surface"], outline=t["border"])
             tw = ww / max(1, len(tabs))
-            c.create_rectangle(x + sel_idx * tw + 2 * s, y + 2 * s,
-                               x + (sel_idx + 1) * tw - 2 * s, y + hh - 2 * s,
-                               fill=col or t["accent"], outline="")
+            self._draw_rounded_rect(x + sel_idx * tw + 2 * s, y + 2 * s,
+                                    x + (sel_idx + 1) * tw - 2 * s, y + hh - 2 * s,
+                                    5 * s, fill=col or t["accent"], outline="")
             for i, name in enumerate(tabs):
                 c.create_text(x + i * tw + tw / 2, y + hh / 2, text=name,
                               fill="#ffffff" if i == sel_idx else t["text_muted"], font=("Consolas", max(7, fs - 1)))

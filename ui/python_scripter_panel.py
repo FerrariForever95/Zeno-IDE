@@ -409,24 +409,33 @@ class PythonScripterPanel(ttk.Frame):
         self.console.append("[scripter] Synced script & metadata to UI Studio.", "INFO")
 
     def _open_app_in_ui_editor(self):
-        """Ask for an app folder (or active device app folder) and load script + metadata + logo into UI Studio."""
+        """Confirm the current file's folder (or ask for a folder) and load the app into UI Studio."""
         active = self.editor._get_active_tab()
         dev_path = self._remote_by_tab.get(active) if active is not None else None
         if dev_path and "/" in dev_path and self.device.is_connected():
             dev_dir = dev_path.rsplit("/", 1)[0] or "/"
             if dev_dir != "/" and messagebox.askyesno(
                 "Open App in UI Editor",
-                f"Load the entire app (script, metadata.txt, logo) from device folder:\n{dev_dir}\n\n"
-                "Choose 'No' to select a folder on this computer instead.",
+                f"Open app from folder:\n{dev_dir}?",
                 parent=self,
             ):
                 self._open_device_app_folder(dev_dir)
                 return
 
+        if active is not None and active.file_path:
+            local_dir = Path(active.file_path).parent
+            if messagebox.askyesno(
+                "Open App in UI Editor",
+                f"Open app from folder:\n{local_dir}?",
+                parent=self,
+            ):
+                self._open_local_app_folder(local_dir)
+                return
+
         initial = self._local_dir_var.get() if hasattr(self, "_local_dir_var") else str(Path.home())
         chosen = ask_directory(
             parent=self,
-            title="Select Zeno OS App Folder (contains .py, metadata.txt, logo)",
+            title="Select Zeno OS App Folder",
             initialdir=initial,
         )
         if chosen:
@@ -550,8 +559,17 @@ class PythonScripterPanel(ttk.Frame):
                 self.app_project.logo_bytes = generate_default_logo_bmp(self.app_project.app_name)
             self.app_project.script_code = res["py_text"]
 
-            self.editor.open_generated_code(f"[dev] {res['py_name']}", res["py_text"])
-            tab = self.editor._get_active_tab()
+            existing_tab = None
+            for t_obj, rpath in list(self._remote_by_tab.items()):
+                if rpath == res["py_path"] and t_obj in self.editor._tabs:
+                    existing_tab = t_obj
+                    break
+            if existing_tab is not None:
+                self.editor.notebook_left.select(existing_tab)
+                tab = existing_tab
+            else:
+                self.editor.open_generated_code(f"[dev] {res['py_name']}", res["py_text"])
+                tab = self.editor._get_active_tab()
             if tab is not None:
                 tab._dirty = False
                 self.editor._on_tab_modified(tab)

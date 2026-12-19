@@ -355,12 +355,21 @@ class EditorPanel(ttk.Frame):
         except OSError:
             pass
 
+        try:
+            rp = p.resolve()
+        except OSError:
+            rp = p
         for tab in self._tabs:
-            if tab.file_path and Path(tab.file_path) == p:
-                for nb in (self.notebook_left, self.notebook_right):
-                    if nb and str(tab) in nb.tabs():
-                        nb.select(tab)
-                        return
+            if tab.file_path:
+                try:
+                    tp = Path(tab.file_path).resolve()
+                except OSError:
+                    tp = Path(tab.file_path)
+                if tp == rp:
+                    for nb in (self.notebook_left, self.notebook_right):
+                        if nb and str(tab) in nb.tabs():
+                            nb.select(tab)
+                            return
         target_nb = self._active_notebook()
         tab = EditorTab(target_nb, file_path=p, on_modified=self._on_tab_modified)
         target_nb.add(tab, text=tab.display_name())

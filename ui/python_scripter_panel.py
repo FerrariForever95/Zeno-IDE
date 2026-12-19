@@ -116,7 +116,7 @@ class PythonScripterPanel(ttk.Frame):
         ttk.Button(row2, text="Save (Ctrl+S)", command=lambda: self.save_active()).pack(side="left", padx=2)
 
         ttk.Button(row2, text="Build & Deploy App...", style="Accent.TButton", command=self._open_app_builder).pack(side="right", padx=2)
-        ttk.Button(row2, text="View in UI Editor", command=self._sync_script_to_studio).pack(side="right", padx=2)
+        ttk.Button(row2, text="Open App in UI Editor...", command=self._open_app_in_ui_editor).pack(side="right", padx=2)
         ttk.Button(row2, text="Edit Logo (50×50)...", command=self._open_logo_editor).pack(side="right", padx=2)
 
     # ── Body: App Project + Device Explorer (Left) | Editor + REPL (Right) ─
@@ -406,6 +406,167 @@ class PythonScripterPanel(ttk.Frame):
         if self.on_sync_to_studio:
             self.on_sync_to_studio()
         self.console.append("[scripter] Synced script & metadata to UI Studio.", "INFO")
+
+    def _open_app_in_ui_editor(self):
+        """Ask for an app folder (or active device app folder) and load script + metadata + logo into UI Studio."""
+        active = self.editor._get_active_tab()
+        dev_path = self._remote_by_tab.get(active) if active is not None else None
+        if dev_path and "/" in dev_path and self.device.is_connected():
+            dev_dir = dev_path.rsplit("/", 1)[0] or "/"
+            if dev_dir != "/" and messagebox.askyesno(
+                "Open App in UI Editor",
+                f"Load the entire app (script, metadata.txt, logo) from device folder:\n{dev_dir}\n\n"
+                "Choose 'No' to select a folder on this computer instead.",
+                parent=self,
+            ):
+                self._open_device_app_folder(dev_dir)
+                return
+
+        initial = self._local_dir_var.get() if hasattr(self, "_local_dir_var") else str(Path.home())
+        chosen = ask_directory(
+            parent=self,
+            title="Select Zeno OS App Folder (contains .py, metadata.txt, logo)",
+            initialdir=initial,
+        )
+        if chosen:
+            self._open_local_app_folder(Path(chosen))
+
+    def _open_local_app_folder(self, folder: Path):
+        if not folder.is_dir():
+            return
+        self.app_project.app_name = folder.name
+        self.app_project.logo_filename = "logo.bmp"
+        self.app_project.logo_bytes = None
+
+        meta_path = folder / "metadata.txt"
+        if meta_path.is_file():
+            try:
+                self.app_project.parse_metadata_text(meta_path.read_text(errors="replace"), source="scripter")
+            except Exception:
+                pass
+
+        logo_candidates = [folder / self.app_project.logo_filename]
+        for fallback in ("logo.bmp", "logo.png", "logo.jpg", "logo.jpeg"):
+            cand = folder / fallback
+            if cand not in logo_candidates:
+                logo_candidates.append(cand)
+        for lp in logo_candidates:
+            if lp.is_file():
+                try:
+                    self.app_project.logo_bytes = lp.read_bytes()
+                    self.app_project.logo_filename = lp.name
+                    break
+                except Exception:
+                    pass
+        if self.app_project.logo_bytes is None:
+            from core.app_builder import generate_default_logo_bmp
+            self.app_project.logo_bytes = generate_default_logo_bmp(self.app_project.app_name)
+
+        py_candidates = [
+            folder / f"{self.app_project.app_name}.py",
+            folder / f"{folder.name}.py",
+        ]
+        py_path = next((p for p in py_candidates if p.is_file()), None)
+        if py_path is None:
+            py_files = sorted(folder.glob("*.py"))
+            py_path = py_files[0] if py_files else None
+        if py_path is None:
+            messagebox.showwarning("Open App", f"No .py file found in '{folder}'.", parent=self)
+            return
+
+        self.editor.open_file(py_path)
+        self._synced_tab = self.editor._get_active_tab()
+        self.app_project.script_code = py_path.read_text(errors="replace")
+        self.app_project.notify("scripter")
+        self._refresh_app_project_view()
+        if self.on_sync_to_studio:
+            self.on_sync_to_studio()
+        self.console.append(
+            f"[scripter] Opened app '{self.app_project.app_name}' from {folder} in UI Studio.",
+            "INFO",
+        )
+
+    def _open_device_app_folder(self, remote_dir: str):
+        if not self.device.is_connected():
+            messagebox.showwarning("Device", "Connect to a MicroPython device first.")
+            return
+        remote_dir = remote_dir.rstrip("/") or "/"
+        folder_name = remote_dir.rsplit("/", 1)[-1] or "App"
+
+        def fetch():
+            entries = self.device.walk_files(remote_dir)
+            by_name = {e.name: e for e in entries if not e.is_dir}
+            meta_txt = ""
+            if "metadata.txt" in by_name:
+                meta_txt = self.device.read_file(by_name["metadata.txt"].path).decode("utf-8", errors="replace")
+
+            logo_name = "logo.bmp"
+            for line in meta_txt.splitlines():
+                if "=" in line and line.split("=", 1)[0].strip().lower() == "logo":
+                    logo_name = Path(line.split("=", 1)[1].strip()).name or "logo.bmp"
+            logo_bytes = None
+            for cand in (logo_name, "logo.bmp", "logo.png", "logo.jpg", "logo.jpeg"):
+                if cand in by_name:
+                    logo_bytes = self.device.read_file(by_name[cand].path)
+                    logo_name = cand
+                    break
+
+            app_name = folder_name
+            for line in meta_txt.splitlines():
+                if "=" in line and line.split("=", 1)[0].strip().lower() == "name":
+                    app_name = line.split("=", 1)[1].strip() or folder_name
+
+            py_entry = None
+            for cand in (f"{app_name}.py", f"{folder_name}.py"):
+                if cand in by_name:
+                    py_entry = by_name[cand]
+                    break
+            if py_entry is None:
+                py_entry = next((e for e in entries if not e.is_dir and e.name.endswith(".py")), None)
+            if py_entry is None:
+                raise RuntimeError(f"No .py file found in {remote_dir}")
+
+            py_text = self.device.read_file(py_entry.path).decode("utf-8", errors="replace")
+            return {
+                "folder_name": folder_name,
+                "meta_txt": meta_txt,
+                "logo_name": logo_name,
+                "logo_bytes": logo_bytes,
+                "py_path": py_entry.path,
+                "py_name": py_entry.name,
+                "py_text": py_text,
+            }
+
+        def show(res: dict):
+            self.app_project.app_name = res["folder_name"]
+            self.app_project.logo_filename = res["logo_name"]
+            if res["meta_txt"]:
+                self.app_project.parse_metadata_text(res["meta_txt"], source="scripter")
+            if res["logo_bytes"]:
+                self.app_project.logo_bytes = res["logo_bytes"]
+            else:
+                from core.app_builder import generate_default_logo_bmp
+                self.app_project.logo_bytes = generate_default_logo_bmp(self.app_project.app_name)
+            self.app_project.script_code = res["py_text"]
+
+            self.editor.open_generated_code(f"[dev] {res['py_name']}", res["py_text"])
+            tab = self.editor._get_active_tab()
+            if tab is not None:
+                tab._dirty = False
+                self.editor._on_tab_modified(tab)
+                self._remote_by_tab[tab] = res["py_path"]
+                self._synced_tab = tab
+
+            self.app_project.notify("scripter")
+            self._refresh_app_project_view()
+            if self.on_sync_to_studio:
+                self.on_sync_to_studio()
+            self.console.append(
+                f"[scripter] Opened device app '{self.app_project.app_name}' from {remote_dir} in UI Studio.",
+                "INFO",
+            )
+
+        self._run_device_task(f"Open App {folder_name}", fetch, on_success=show)
 
     def save_patched_script_from_studio(self, new_code: str):
         """Apply UI Studio edits back to the synced Python Scripter tab and save it."""
@@ -742,6 +903,10 @@ class PythonScripterPanel(ttk.Frame):
                 label="Open Folder",
                 command=lambda: (self._local_dir_var.set(str(p)), self._refresh_local_tree()),
             )
+            menu.add_command(
+                label="Open App in UI Editor",
+                command=lambda: self._open_local_app_folder(p),
+            )
         menu.add_separator()
         menu.add_command(label="New file...", command=self._new_local_file)
         menu.add_command(label="New directory...", command=self._new_local_dir)
@@ -834,6 +999,12 @@ class PythonScripterPanel(ttk.Frame):
                 command=lambda: self._download_entry_to_dir(entry, Path(local_dir)),
             )
             menu.add_command(label="Download As...", command=lambda: self._download_entry(entry))
+        elif entry and entry.is_dir:
+            menu.add_command(
+                label="Open App in UI Editor",
+                command=lambda: self._open_device_app_folder(entry.path),
+            )
+            menu.add_separator()
         menu.add_command(label="New file...", command=lambda: self._new_device_file(target_dir))
         menu.add_command(label="New directory...", command=lambda: self._new_device_dir(target_dir))
         if entry:

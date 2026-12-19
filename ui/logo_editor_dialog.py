@@ -38,7 +38,6 @@ class LogoEditorDialog(tk.Toplevel):
         self.geometry("700x520")
         self.resizable(False, False)
         self.transient(parent.winfo_toplevel())
-        self.grab_set()
 
         self.app_name = app_name
         self.result_bmp: Optional[bytes] = None
@@ -62,7 +61,8 @@ class LogoEditorDialog(tk.Toplevel):
             return
 
         seed = initial_bmp or generate_default_logo_bmp(app_name)
-        self.image = self._PIL_Image.open(io.BytesIO(seed)).convert("RGB")
+        opened_seed = self._PIL_Image.open(io.BytesIO(seed))
+        self.image = opened_seed.convert("RGBA" if init_fmt == "PNG" else "RGB")
 
         self.mode_var = tk.StringVar(value="crop")  # crop | draw
         self.brush_color = "#ffffff"
@@ -72,6 +72,8 @@ class LogoEditorDialog(tk.Toplevel):
 
         self._build_ui()
         self._render()
+        self.update_idletasks()
+        self.grab_set()
 
     def _build_ui(self):
         self.columnconfigure(1, weight=1)

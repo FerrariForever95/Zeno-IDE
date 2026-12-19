@@ -158,18 +158,50 @@ class PythonScripterPanel(ttk.Frame):
             style="Accent.TButton", command=self._sync_script_to_studio,
         ).grid(row=2, column=0, columnspan=2, sticky="ew", pady=(6, 0))
 
-        # Tab 2: Device Files + Search
-        left = ttk.Frame(left_nb)
+        # Tab 2: Thonny-style Stacked Files (This Computer + Zeno OS Device)
+        files_paned = ttk.Panedwindow(left_nb, orient="vertical")
+        left_nb.add(app_tab, text="App Project")
+        left_nb.add(files_paned, text="Files")
+
+        # Top: This Computer
+        comp_box = ttk.Frame(files_paned)
+        files_paned.add(comp_box, weight=1)
+        comp_box.rowconfigure(2, weight=1)
+        comp_box.columnconfigure(0, weight=1)
+
+        comp_hdr = ttk.Frame(comp_box)
+        comp_hdr.grid(row=0, column=0, columnspan=2, sticky="ew", padx=6, pady=(6, 2))
+        ttk.Label(comp_hdr, text="THIS COMPUTER", font=("Segoe UI", 9, "bold")).pack(side="left")
+        ttk.Button(comp_hdr, text="...", width=3, command=self._browse_local_dir).pack(side="right", padx=1)
+        ttk.Button(comp_hdr, text="↑", width=3, command=self._local_up).pack(side="right", padx=1)
+        ttk.Button(comp_hdr, text="⌂", width=3, command=self._local_home).pack(side="right", padx=1)
+
+        self._local_dir_var = tk.StringVar(value=str(Path.home()))
+        self._local_dir_lbl = ttk.Label(
+            comp_box, textvariable=self._local_dir_var, style="Muted.TLabel"
+        )
+        self._local_dir_lbl.grid(row=1, column=0, columnspan=2, sticky="ew", padx=6, pady=(0, 3))
+
+        self.local_tree = ttk.Treeview(comp_box, show="tree", height=7)
+        self.local_tree.grid(row=2, column=0, sticky="nsew", padx=(6, 0), pady=(0, 4))
+        lvsb = ttk.Scrollbar(comp_box, orient="vertical", command=self.local_tree.yview)
+        lvsb.grid(row=2, column=1, sticky="ns", pady=(0, 4))
+        self.local_tree.configure(yscrollcommand=lvsb.set)
+        self._local_tree_paths: dict[str, Path] = {}
+        self.local_tree.bind("<Double-1>", self._on_local_double_click)
+        self.local_tree.bind("<Button-3>", self._on_local_right_click)
+        self._refresh_local_tree()
+
+        # Bottom: Zeno OS Device
+        left = ttk.Frame(files_paned)
+        files_paned.add(left, weight=1)
         left.rowconfigure(2, weight=1)
         left.columnconfigure(0, weight=1)
 
-        left_nb.add(app_tab, text="App Project")
-        left_nb.add(left, text="Device Files")
-
         hdr = ttk.Frame(left)
         hdr.grid(row=0, column=0, columnspan=2, sticky="ew", padx=6, pady=(6, 2))
-        ttk.Label(hdr, text="DEVICE FILES", font=("Segoe UI", 9, "bold")).pack(side="left")
-        ttk.Button(hdr, text="Refresh", command=self.refresh_device_files).pack(side="right", padx=2)
+        ttk.Label(hdr, text="ZENO OS DEVICE", font=("Segoe UI", 9, "bold")).pack(side="left")
+        ttk.Button(hdr, text="⟳", width=3, command=self.refresh_device_files).pack(side="right", padx=1)
         ttk.Button(hdr, text="Download", command=self._download_selected).pack(side="right", padx=2)
 
         search_row = ttk.Frame(left)
@@ -183,7 +215,7 @@ class PythonScripterPanel(ttk.Frame):
         self.device_tree = ttk.Treeview(left, columns=("size",), show="tree headings")
         self.device_tree.heading("#0", text="Name")
         self.device_tree.heading("size", text="Size")
-        self.device_tree.column("#0", width=210)
+        self.device_tree.column("#0", width=200)
         self.device_tree.column("size", width=65, anchor="e")
         self.device_tree.grid(row=2, column=0, sticky="nsew", padx=(6, 0), pady=(0, 6))
 
@@ -531,22 +563,244 @@ class PythonScripterPanel(ttk.Frame):
         if entry and not entry.is_dir:
             self._open_device_file(entry.path)
 
+    # ── This Computer (Thonny-style local file browser) ───────────────────
+    def _refresh_local_tree(self):
+        if not hasattr(self, "local_tree"):
+            return
+        self.local_tree.delete(*self.local_tree.get_children())
+        self._local_tree_paths.clear()
+        cur = Path(self._local_dir_var.get() or str(Path.home()))
+        if not cur.is_dir():
+            cur = Path.home()
+            self._local_dir_var.set(str(cur))
+        try:
+            items = sorted(cur.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
+        except OSError:
+            items = []
+        for p in items:
+            if p.name.startswith("."):
+                continue
+            icon = "📁" if p.is_dir() else "📄"
+            iid = self.local_tree.insert("", "end", text=f"{icon} {p.name}")
+            self._local_tree_paths[iid] = p
+
+    def _local_up(self):
+        cur = Path(self._local_dir_var.get() or str(Path.home()))
+        parent = cur.parent
+        if parent != cur:
+            self._local_dir_var.set(str(parent))
+            self._refresh_local_tree()
+
+    def _local_home(self):
+        self._local_dir_var.set(str(Path.home()))
+        self._refresh_local_tree()
+
+    def _browse_local_dir(self):
+        d = ask_directory(parent=self, title="Select Local Folder", initialdir=self._local_dir_var.get())
+        if d:
+            self._local_dir_var.set(d)
+            self._refresh_local_tree()
+
+    def _on_local_double_click(self, event=None):
+        sel = self.local_tree.selection()
+        if not sel:
+            return
+        p = self._local_tree_paths.get(sel[0])
+        if not p:
+            return
+        if p.is_dir():
+            self._local_dir_var.set(str(p))
+            self._refresh_local_tree()
+        else:
+            self.editor.open_file(p)
+
+    def _on_local_right_click(self, event):
+        iid = self.local_tree.identify_row(event.y)
+        if iid:
+            self.local_tree.selection_set(iid)
+        p = self._local_tree_paths.get(iid) if iid else None
+        sel_dev = self._selected_entry()
+        dev_dir = (
+            sel_dev.path if (sel_dev and sel_dev.is_dir)
+            else (sel_dev.path.rsplit("/", 1)[0] or "/" if sel_dev else "/")
+        )
+        menu = tk.Menu(self, tearoff=0)
+        if p and p.is_file():
+            menu.add_command(label="Open in Editor", command=lambda: self.editor.open_file(p))
+            menu.add_command(
+                label=f"Upload to {dev_dir}",
+                command=lambda: self._upload_single_local_file(p, dev_dir),
+            )
+        elif p and p.is_dir():
+            menu.add_command(
+                label="Open Folder",
+                command=lambda: (self._local_dir_var.set(str(p)), self._refresh_local_tree()),
+            )
+        menu.add_separator()
+        menu.add_command(label="New file...", command=self._new_local_file)
+        menu.add_command(label="New directory...", command=self._new_local_dir)
+        if p:
+            menu.add_command(label="Delete", command=lambda: self._delete_local_path(p))
+            menu.add_separator()
+            menu.add_command(label="Properties", command=lambda: self._show_local_properties(p))
+        menu.tk_popup(event.x_root, event.y_root)
+
+    def _upload_single_local_file(self, local_path: Path, target_dir: str):
+        if not self.device.is_connected():
+            messagebox.showwarning("Device", "Connect to a MicroPython device first.")
+            return
+        remote_path = f"{target_dir.rstrip('/')}/{local_path.name}" if target_dir != "/" else f"/{local_path.name}"
+
+        def work():
+            self.device.write_file(remote_path, local_path.read_bytes())
+            return remote_path
+
+        def done(rp: str):
+            self.console.append(f"[scripter] Uploaded {local_path.name} -> {rp}", "INFO")
+            self.refresh_device_files()
+
+        self._run_device_task(f"Upload {local_path.name}", work, on_success=done)
+
+    def _new_local_file(self):
+        name = simpledialog.askstring("New File", "File name:", parent=self)
+        if not name:
+            return
+        p = Path(self._local_dir_var.get()) / name.strip()
+        try:
+            p.touch(exist_ok=False)
+            self._refresh_local_tree()
+            self.editor.open_file(p)
+        except OSError as e:
+            messagebox.showerror("New File Failed", str(e), parent=self)
+
+    def _new_local_dir(self):
+        name = simpledialog.askstring("New Directory", "Directory name:", parent=self)
+        if not name:
+            return
+        p = Path(self._local_dir_var.get()) / name.strip()
+        try:
+            p.mkdir(parents=False, exist_ok=False)
+            self._refresh_local_tree()
+        except OSError as e:
+            messagebox.showerror("New Directory Failed", str(e), parent=self)
+
+    def _delete_local_path(self, p: Path):
+        if not messagebox.askyesno("Delete", f"Delete {p.name} from computer?", parent=self):
+            return
+        try:
+            if p.is_dir():
+                import shutil
+                shutil.rmtree(p)
+            else:
+                p.unlink()
+            self._refresh_local_tree()
+        except OSError as e:
+            messagebox.showerror("Delete Failed", str(e), parent=self)
+
+    def _show_local_properties(self, p: Path):
+        try:
+            st = p.stat()
+            kind = "Directory" if p.is_dir() else "File"
+            messagebox.showinfo(
+                "Properties",
+                f"Name: {p.name}\nPath: {p}\nType: {kind}\nSize: {st.st_size} B",
+                parent=self,
+            )
+        except OSError as e:
+            messagebox.showerror("Properties", str(e), parent=self)
+
     def _on_device_right_click(self, event):
         iid = self.device_tree.identify_row(event.y)
         if iid:
             self.device_tree.selection_set(iid)
         entry = self._selected_entry()
+        local_dir = self._local_dir_var.get() or str(Path.home())
+        target_dir = (
+            entry.path if (entry and entry.is_dir)
+            else (entry.path.rsplit("/", 1)[0] or "/" if entry else "/")
+        )
         menu = tk.Menu(self, tearoff=0)
         if entry and not entry.is_dir:
             menu.add_command(label="Open in Editor", command=lambda: self._open_device_file(entry.path))
-            menu.add_command(label="Download to Computer...", command=lambda: self._download_entry(entry))
-        if entry:
-            menu.add_command(label="Delete from Device", command=lambda: self._delete_device_entry(entry))
             menu.add_separator()
-        target_dir = entry.path if (entry and entry.is_dir) else (entry.path.rsplit("/", 1)[0] or "/" if entry else "/")
+            menu.add_command(
+                label=f"Download to {local_dir}",
+                command=lambda: self._download_entry_to_dir(entry, Path(local_dir)),
+            )
+            menu.add_command(label="Download As...", command=lambda: self._download_entry(entry))
+        menu.add_command(label="New file...", command=lambda: self._new_device_file(target_dir))
+        menu.add_command(label="New directory...", command=lambda: self._new_device_dir(target_dir))
+        if entry:
+            menu.add_command(label="Delete", command=lambda: self._delete_device_entry(entry))
+            menu.add_separator()
+            menu.add_command(label="Properties", command=lambda: self._show_device_properties(entry))
+        else:
+            menu.add_separator()
         menu.add_command(label=f"Upload Files to {target_dir}...", command=lambda: self._upload_files(target_dir))
         menu.add_command(label="Download All from Device...", command=self._download_all_from_device)
         menu.tk_popup(event.x_root, event.y_root)
+
+    def _download_entry_to_dir(self, entry: DeviceEntry, dest_dir: Path):
+        dest = dest_dir / entry.name
+
+        def work():
+            return self.device.read_file(entry.path)
+
+        def done(data: bytes):
+            dest.write_bytes(data)
+            self.console.append(f"[scripter] Downloaded {entry.path} -> {dest}", "INFO")
+            self._refresh_local_tree()
+
+        self._run_device_task(f"Download {entry.name}", work, on_success=done)
+
+    def _new_device_file(self, parent_dir: str):
+        if not self.device.is_connected():
+            messagebox.showwarning("Device", "Connect to a MicroPython device first.")
+            return
+        name = simpledialog.askstring("New Device File", f"File name in {parent_dir}:", parent=self)
+        if not name:
+            return
+        name = name.strip().lstrip("/")
+        remote_path = f"{parent_dir.rstrip('/')}/{name}" if parent_dir != "/" else f"/{name}"
+
+        def work():
+            self.device.write_file(remote_path, b"")
+            return remote_path
+
+        def done(rp: str):
+            self.console.append(f"[scripter] Created {rp} on device", "INFO")
+            self.refresh_device_files()
+            self._open_device_file(rp)
+
+        self._run_device_task(f"Create {remote_path}", work, on_success=done)
+
+    def _new_device_dir(self, parent_dir: str):
+        if not self.device.is_connected():
+            messagebox.showwarning("Device", "Connect to a MicroPython device first.")
+            return
+        name = simpledialog.askstring("New Device Directory", f"Folder name in {parent_dir}:", parent=self)
+        if not name:
+            return
+        name = name.strip().strip("/")
+        remote_dir = f"{parent_dir.rstrip('/')}/{name}" if parent_dir != "/" else f"/{name}"
+
+        def work():
+            self.device.mkdirs(remote_dir)
+            return remote_dir
+
+        def done(rd: str):
+            self.console.append(f"[scripter] Created directory {rd} on device", "INFO")
+            self.refresh_device_files()
+
+        self._run_device_task(f"Mkdir {remote_dir}", work, on_success=done)
+
+    def _show_device_properties(self, entry: DeviceEntry):
+        kind = "Directory" if entry.is_dir else "File"
+        messagebox.showinfo(
+            "Properties",
+            f"Name: {entry.name}\nPath: {entry.path}\nType: {kind}\nSize: {entry.size} B",
+            parent=self,
+        )
 
     # ── Open / Save / Upload / Download / Backup All ──────────────────────
     def save_active(self, save_as: bool = False):

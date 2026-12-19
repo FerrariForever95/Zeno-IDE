@@ -13,6 +13,7 @@ import os
 import queue
 import shlex
 import subprocess
+import sys
 import threading
 import time
 import tkinter as tk
@@ -26,15 +27,23 @@ log = get_logger("console_panel")
 
 
 def list_serial_ports() -> list[str]:
-    """Return available serial port device paths, falling back to /dev/ttyUSB0."""
+    """Return ESP32-relevant serial ports: COM* on Windows, ttyACM*/ttyUSB* on Unix."""
+    is_win = sys.platform.startswith("win")
     try:
         from serial.tools import list_ports
-        ports = [p.device for p in sorted(list_ports.comports(), key=lambda x: x.device)]
+        raw = [p.device for p in sorted(list_ports.comports(), key=lambda x: x.device)]
+        if is_win:
+            ports = [d for d in raw if d.upper().startswith("COM")]
+        else:
+            ports = [
+                d for d in raw
+                if any(tok in d.rsplit("/", 1)[-1] for tok in ("ttyACM", "ttyUSB", "cu.usb", "tty.usb"))
+            ]
         if ports:
             return ports
     except Exception:
         pass
-    return ["/dev/ttyUSB0"]
+    return ["COM1"] if is_win else ["/dev/ttyACM0"]
 
 
 class ScrollingText(tk.Text):

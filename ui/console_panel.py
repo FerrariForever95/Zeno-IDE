@@ -325,20 +325,58 @@ class DeviceTerminalTab(SerialMonitorTab):
                 self._connect()
 
     def _connect(self):
-        super()._connect()
-        if not self.device.is_connected():
+        port = self.port_var.get().strip()
+        try:
+            baud = int(self.baud_var.get() or 115200)
+        except ValueError:
+            self.output.append("[device_terminal] Invalid baud rate", "ERROR")
             return
-        self.output.append("[device_terminal] Starting ZenCMD at '/' ...", "INFO")
+        try:
+            self.device.connect(port, baud)
+            self.connect_btn.configure(text="Disconnect")
+        except Exception as e:
+            self.output.append(f"[device_terminal] Failed to open {port}: {e}", "ERROR")
+            return
 
         def init_zencmd():
             try:
                 self.device.send_raw_bytes(b"\x03\x03\r\n")
                 time.sleep(0.15)
+                if self.device._ser is not None:
+                    self.device._ser.reset_input_buffer()
                 for cmd in ("import os", 'os.chdir("/")', "import ZenCMD"):
                     if not self.device.is_connected():
                         return
                     self.device.send_repl_line(cmd)
-                    time.sleep(0.12)
+                    time.sleep(0.1)
+
+                # Consume the echoed init commands quietly; forward only ZenCMD's response
+                buf = b""
+                deadline = time.time() + 0.8
+                while time.time() < deadline and self.device.is_connected():
+                    ser = self.device._ser
+                    if ser is None:
+                        break
+                    waiting = ser.in_waiting
+                    if waiting:
+                        buf += ser.read(waiting)
+                        if b"import ZenCMD" in buf:
+                            # Wait briefly for ZenCMD prompt/banner after the echo
+                            time.sleep(0.12)
+                            if ser.in_waiting:
+                                buf += ser.read(ser.in_waiting)
+                            break
+                    time.sleep(0.02)
+
+                marker = b"import ZenCMD"
+                idx = buf.find(marker)
+                if idx != -1:
+                    after_echo = buf[idx + len(marker):].lstrip(b"\r\n")
+                    if after_echo:
+                        self._rx_queue.put(after_echo.decode("utf-8", errors="replace"))
+
+                if self.device.is_connected():
+                    self.device.start_stream(lambda text: self._rx_queue.put(text))
             except Exception as e:
                 self.after(0, lambda err=str(e): self.output.append(f"[device_terminal] Init error: {err}", "ERROR"))
 

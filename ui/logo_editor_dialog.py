@@ -145,9 +145,9 @@ class LogoEditorDialog(tk.Toplevel):
         fmt_cb.pack(fill="x", pady=(0, 10))
         fmt_cb.bind("<<ComboboxSelected>>", lambda *_: self._render())
 
-        ttk.Button(right, text="Save Logo", style="Accent.TButton", command=self._confirm).pack(fill="x", pady=4)
-        ttk.Button(right, text="Export Logo...", command=self._export_file).pack(fill="x", pady=4)
-        ttk.Button(right, text="Cancel", command=self.destroy).pack(fill="x", pady=4)
+        ttk.Button(right, text="Save Logo", style="Accent.TButton", command=self._confirm).pack(side="bottom", fill="x", pady=(4, 0))
+        ttk.Button(right, text="Cancel", command=self.destroy).pack(side="bottom", fill="x", pady=4)
+        ttk.Button(right, text="Export Logo...", command=self._export_file).pack(side="bottom", fill="x", pady=4)
 
     def _push_undo(self):
         self._undo_stack.append(self.image.copy())

@@ -82,6 +82,7 @@ class LogoEditorDialog(tk.Toplevel):
         self.bind("<Control-Shift-Z>", lambda *_: self._redo())
         self.bind("<Control-Shift-z>", lambda *_: self._redo())
         self.update_idletasks()
+        self.wait_visibility()
         self.grab_set()
 
     def _build_ui(self):

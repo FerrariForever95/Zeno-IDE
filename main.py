@@ -306,6 +306,7 @@ class ZenoIDE(tk.Tk):
                 tab.text.configure(bg=t["editor_bg"], fg=t["editor_fg"], insertbackground=t["cursor"])
                 tab._highlight()
         self.ui_studio_panel._refresh_code_preview()
+        self.ui_studio_panel._refresh_elements_overview()
 
     def _recolor_tk_widgets(self, widget, t: dict):
         if widget in (self.ui_studio_panel.canvas,):

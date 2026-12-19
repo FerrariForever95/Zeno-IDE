@@ -570,16 +570,34 @@ class UIStudioPanel(ttk.Frame):
         screen_tab = ttk.Frame(insp_nb, padding=4)
         insp_nb.add(insp, text="Widget")
         insp_nb.add(screen_tab, text="Screen & Taskbar")
+        insp.rowconfigure(0, weight=1)
         insp.columnconfigure(0, weight=1)
         screen_tab.columnconfigure(1, weight=1)
 
         self._insp_bindings: dict = {}
-        self._insp_form_frame = ttk.Frame(insp)
-        self._insp_form_frame.grid(row=0, column=0, sticky="nsew")
+        self._insp_canvas = tk.Canvas(
+            insp, highlightthickness=0, borderwidth=0,
+            bg=IDE_THEMES[get_ide_theme()]["panel"],
+        )
+        self._insp_canvas.grid(row=0, column=0, sticky="nsew")
+        insp_sb = ttk.Scrollbar(insp, orient="vertical", command=self._insp_canvas.yview)
+        insp_sb.grid(row=0, column=1, sticky="ns")
+        self._insp_canvas.configure(yscrollcommand=insp_sb.set)
+
+        self._insp_form_frame = ttk.Frame(self._insp_canvas)
         self._insp_form_frame.columnconfigure(1, weight=1)
+        self._insp_win = self._insp_canvas.create_window((0, 0), window=self._insp_form_frame, anchor="nw")
+        self._insp_form_frame.bind(
+            "<Configure>",
+            lambda e: self._insp_canvas.configure(scrollregion=self._insp_canvas.bbox("all")),
+        )
+        self._insp_canvas.bind(
+            "<Configure>",
+            lambda e: self._insp_canvas.itemconfigure(self._insp_win, width=e.width),
+        )
 
         ttk.Button(insp, text="Apply", command=self._apply_properties).grid(
-            row=1, column=0, sticky="ew", padx=6, pady=8
+            row=1, column=0, columnspan=2, sticky="ew", padx=6, pady=(6, 4)
         )
 
         # Screen & Taskbar customization tab
@@ -1192,6 +1210,10 @@ class UIStudioPanel(ttk.Frame):
     def _refresh_elements_overview(self):
         if not hasattr(self, "_ov_inner"):
             return
+        t = IDE_THEMES[get_ide_theme()]
+        self._ov_canvas.configure(bg=t["panel"])
+        if hasattr(self, "_insp_canvas"):
+            self._insp_canvas.configure(bg=t["panel"])
         for ch in self._ov_inner.winfo_children():
             ch.destroy()
         if not self.widgets:
@@ -1205,38 +1227,44 @@ class UIStudioPanel(ttk.Frame):
 
         for w in self.widgets:
             is_sel = w is self.selected
+            card_bg = t["select_bg"] if is_sel else t["surface"]
+            card_border = t["accent"] if is_sel else t["border"]
+            title_fg = t["select_fg"] if is_sel else t["fg"]
+            prop_fg = t["select_fg"] if is_sel else t["muted"]
+            edit_fg = t["select_fg"] if is_sel else t["accent"]
+
             card = tk.Frame(
                 self._ov_inner,
-                bg="#26262c" if is_sel else "#1e1e23",
+                bg=card_bg,
                 highlightthickness=1,
-                highlightbackground="#3b82f6" if is_sel else "#2f2f37",
+                highlightbackground=card_border,
                 padx=6,
                 pady=4,
             )
             card.pack(fill="x", pady=2, padx=2)
 
-            top = tk.Frame(card, bg=card["bg"])
+            top = tk.Frame(card, bg=card_bg)
             top.pack(fill="x")
             title_lbl = tk.Label(
                 top,
                 text=f"[{w.type}] {w.name}",
-                bg=card["bg"],
-                fg="#ffffff" if is_sel else "#e4e4e7",
+                bg=card_bg,
+                fg=title_fg,
                 font=("Segoe UI", 8, "bold"),
                 anchor="w",
             )
             title_lbl.pack(side="left", fill="x", expand=True)
 
             del_btn = tk.Label(
-                top, text="✕", bg=card["bg"], fg="#8b8b96",
+                top, text="✕", bg=card_bg, fg=prop_fg,
                 font=("Segoe UI", 8, "bold"), cursor="hand2", padx=4,
             )
             del_btn.pack(side="right")
             del_btn.bind("<Button-1>", lambda _e, ww=w: self._delete_widget_item(ww))
 
             edit_btn = tk.Label(
-                top, text="Edit", bg=card["bg"], fg="#60a5fa",
-                font=("Segoe UI", 8), cursor="hand2", padx=4,
+                top, text="Edit", bg=card_bg, fg=edit_fg,
+                font=("Segoe UI", 8, "underline"), cursor="hand2", padx=4,
             )
             edit_btn.pack(side="right")
             edit_btn.bind("<Button-1>", lambda _e, ww=w: (self._select_widget(ww), self._redraw_canvas(), self._open_widget_popup(ww)))
@@ -1244,8 +1272,8 @@ class UIStudioPanel(ttk.Frame):
             prop_lbl = tk.Label(
                 card,
                 text=self._widget_overview_summary(w),
-                bg=card["bg"],
-                fg="#a1a1aa",
+                bg=card_bg,
+                fg=prop_fg,
                 font=("Segoe UI", 8),
                 anchor="w",
                 justify="left",
@@ -1474,10 +1502,12 @@ class UIStudioPanel(ttk.Frame):
 
     def _open_widget_popup(self, w: StudioWidget):
         """Open a modal popup showing the widget's current tailored properties."""
+        t = IDE_THEMES[get_ide_theme()]
         dlg = tk.Toplevel(self)
+        dlg.withdraw()
+        dlg.configure(bg=t["panel"])
         dlg.title(f"{w.type} Properties — {w.name}")
         dlg.transient(self.winfo_toplevel())
-        dlg.grab_set()
 
         header = ttk.Frame(dlg, padding=(12, 10, 12, 4))
         header.pack(fill="x", side="top")
@@ -1515,8 +1545,15 @@ class UIStudioPanel(ttk.Frame):
         dlg.update_idletasks()
         req_w = max(380, dlg.winfo_reqwidth() + 16)
         req_h = dlg.winfo_reqheight() + 12
+        top_win = self.winfo_toplevel()
+        px = top_win.winfo_rootx() + max(20, (top_win.winfo_width() - req_w) // 2)
+        py = top_win.winfo_rooty() + max(20, (top_win.winfo_height() - req_h) // 2)
         dlg.minsize(req_w, req_h)
-        dlg.geometry(f"{req_w}x{req_h}")
+        dlg.geometry(f"{req_w}x{req_h}+{px}+{py}")
+        dlg.deiconify()
+        dlg.wait_visibility()
+        dlg.grab_set()
+        dlg.focus_set()
 
     def _on_canvas_double_click(self, event):
         lx = int(round(event.x / self._scale))

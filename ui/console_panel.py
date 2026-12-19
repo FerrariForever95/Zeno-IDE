@@ -33,17 +33,13 @@ def list_serial_ports() -> list[str]:
         from serial.tools import list_ports
         raw = [p.device for p in sorted(list_ports.comports(), key=lambda x: x.device)]
         if is_win:
-            ports = [d for d in raw if d.upper().startswith("COM")]
-        else:
-            ports = [
-                d for d in raw
-                if any(tok in d.rsplit("/", 1)[-1] for tok in ("ttyACM", "ttyUSB", "cu.usb", "tty.usb"))
-            ]
-        if ports:
-            return ports
+            return [d for d in raw if d.upper().startswith("COM")]
+        return [
+            d for d in raw
+            if any(tok in d.rsplit("/", 1)[-1] for tok in ("ttyACM", "ttyUSB", "cu.usb", "tty.usb"))
+        ]
     except Exception:
-        pass
-    return ["COM1"] if is_win else ["/dev/ttyACM0"]
+        return []
 
 
 class ScrollingText(tk.Text):
@@ -172,8 +168,9 @@ class SerialMonitorTab(ttk.Frame):
         top = ttk.Frame(self)
         top.grid(row=0, column=0, sticky="ew", padx=4, pady=4)
         ttk.Label(top, text="Port:").pack(side="left")
-        self.port_var = tk.StringVar(value=list_serial_ports()[0])
-        self.port_combo = ttk.Combobox(top, textvariable=self.port_var, values=list_serial_ports(), width=16, postcommand=self._refresh_ports)
+        _ports = list_serial_ports()
+        self.port_var = tk.StringVar(value=_ports[0] if _ports else "")
+        self.port_combo = ttk.Combobox(top, textvariable=self.port_var, values=_ports, width=16, postcommand=self._refresh_ports)
         self.port_combo.pack(side="left", padx=4)
         ttk.Button(top, text="⟳", width=3, command=self._refresh_ports).pack(side="left", padx=(0, 6))
         ttk.Label(top, text="Baud:").pack(side="left")
@@ -220,7 +217,9 @@ class SerialMonitorTab(ttk.Frame):
     def _refresh_ports(self):
         ports = list_serial_ports()
         self.port_combo["values"] = ports
-        if ports and self.port_var.get() not in ports:
+        if not ports:
+            self.port_var.set("")
+        elif self.port_var.get() not in ports:
             self.port_var.set(ports[0])
 
     def _poll_rx(self):
@@ -497,11 +496,12 @@ class FlashFirmwareTab(ttk.Frame):
         conn_frame.columnconfigure(1, weight=1)
 
         ttk.Label(conn_frame, text="Port:").grid(row=0, column=0, sticky="w", padx=(8, 4), pady=4)
-        self.port_var = tk.StringVar(value=list_serial_ports()[0])
+        _ports = list_serial_ports()
+        self.port_var = tk.StringVar(value=_ports[0] if _ports else "")
         port_row = ttk.Frame(conn_frame)
         port_row.grid(row=0, column=1, sticky="ew", padx=(0, 8), pady=4)
         port_row.columnconfigure(0, weight=1)
-        self.port_combo = ttk.Combobox(port_row, textvariable=self.port_var, values=list_serial_ports(), width=16, postcommand=self._refresh_ports)
+        self.port_combo = ttk.Combobox(port_row, textvariable=self.port_var, values=_ports, width=16, postcommand=self._refresh_ports)
         self.port_combo.grid(row=0, column=0, sticky="ew")
         ttk.Button(port_row, text="⟳", width=3, command=self._refresh_ports).grid(row=0, column=1, padx=(4, 0))
 
@@ -530,7 +530,9 @@ class FlashFirmwareTab(ttk.Frame):
     def _refresh_ports(self):
         ports = list_serial_ports()
         self.port_combo["values"] = ports
-        if ports and self.port_var.get() not in ports:
+        if not ports:
+            self.port_var.set("")
+        elif self.port_var.get() not in ports:
             self.port_var.set(ports[0])
 
     def _refresh_firmware_list(self):

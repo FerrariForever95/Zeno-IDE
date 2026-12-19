@@ -51,7 +51,8 @@ class AppDeployDialog(tk.Toplevel):
 
         self.app_name_var = tk.StringVar(value=app_name or "MyApp")
         self.perms_var = tk.StringVar(value=DEFAULT_PERMISSIONS)
-        self.port_var = tk.StringVar(value=self.device.port or list_serial_ports()[0])
+        _ports = list_serial_ports()
+        self.port_var = tk.StringVar(value=self.device.port or (_ports[0] if _ports else ""))
         self.baud_var = tk.StringVar(value=str(self.device.baud or 115200))
         self.super_pw_var = tk.StringVar(value="")
         self.register_var = tk.BooleanVar(value=True)
@@ -139,7 +140,9 @@ class AppDeployDialog(tk.Toplevel):
     def _refresh_ports(self):
         ports = list_serial_ports()
         self.port_combo["values"] = ports
-        if ports and self.port_var.get() not in ports:
+        if not ports:
+            self.port_var.set("")
+        elif self.port_var.get() not in ports:
             self.port_var.set(ports[0])
 
     def _edit_logo(self):

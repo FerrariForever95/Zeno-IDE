@@ -76,9 +76,10 @@ class PythonScripterPanel(ttk.Frame):
         row1.pack(fill="x", pady=(0, 3))
 
         ttk.Label(row1, text="Port:").pack(side="left")
-        self.port_var = tk.StringVar(value=list_serial_ports()[0])
+        _ports = list_serial_ports()
+        self.port_var = tk.StringVar(value=_ports[0] if _ports else "")
         self.port_combo = ttk.Combobox(
-            row1, textvariable=self.port_var, values=list_serial_ports(), width=15,
+            row1, textvariable=self.port_var, values=_ports, width=15,
             postcommand=self._refresh_ports,
         )
         self.port_combo.pack(side="left", padx=4)
@@ -398,7 +399,9 @@ class PythonScripterPanel(ttk.Frame):
     def _refresh_ports(self):
         ports = list_serial_ports()
         self.port_combo["values"] = ports
-        if ports and self.port_var.get() not in ports:
+        if not ports:
+            self.port_var.set("")
+        elif self.port_var.get() not in ports:
             self.port_var.set(ports[0])
 
     def _poll_queues(self):

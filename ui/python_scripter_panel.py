@@ -254,15 +254,32 @@ class PythonScripterPanel(ttk.Frame):
         ttk.Button(repl_in, text="Exec", command=self._send_repl_line).grid(row=0, column=2)
 
         self.device_terminal_tab = DeviceTerminalTab(
-            self.bottom_nb, port_provider=lambda: self.port_var.get()
+            self.bottom_nb,
+            port_provider=lambda: self.port_var.get(),
+            on_before_connect=self._prepare_for_device_terminal,
         )
         self.bottom_nb.add(repl_frame, text="MicroPython REPL")
         self.bottom_nb.add(self.device_terminal_tab, text="Device Terminal")
         self.bottom_nb.bind("<<NotebookTabChanged>>", self._on_bottom_tab_changed)
 
+    def _prepare_for_device_terminal(self, port: str) -> bool:
+        if self._busy:
+            self.console.append("[scripter] Wait for current file operation to finish before opening Device Terminal.", "WARNING")
+            return False
+        if self.device.is_connected() and self.device.port == port:
+            self.device.disconnect()
+            self.connect_btn.configure(text="Connect")
+            self.status_lbl.configure(text="● Disconnected", foreground="#f14c4c")
+        return True
+
     def _on_bottom_tab_changed(self, event=None):
         if self.bottom_nb.select() == str(self.device_terminal_tab):
+            if self._busy:
+                self.bottom_nb.select(0)
+                return
             self.device_terminal_tab.on_activated()
+        else:
+            self.device_terminal_tab.on_deactivated()
 
     # ── Public helper for UI Studio handoff & App Project sync ────────────
     def open_generated_code(self, title: str, code: str):
@@ -468,6 +485,11 @@ class PythonScripterPanel(ttk.Frame):
             return
         self._busy = True
         self.status_lbl.configure(text=f"Busy: {label}...", foreground="#e5c07b")
+        if hasattr(self, "bottom_nb"):
+            try:
+                self.bottom_nb.tab(1, state="disabled")
+            except tk.TclError:
+                pass
         if self.on_busy:
             self.on_busy(True, f"{label}...")
 
@@ -476,6 +498,11 @@ class PythonScripterPanel(ttk.Frame):
                 res = fn()
                 def done():
                     self._busy = False
+                    if hasattr(self, "bottom_nb"):
+                        try:
+                            self.bottom_nb.tab(1, state="normal")
+                        except tk.TclError:
+                            pass
                     if self.on_busy:
                         self.on_busy(False, "")
                     if self.device.is_connected():
@@ -488,6 +515,11 @@ class PythonScripterPanel(ttk.Frame):
                 log.error(f"Device task '{label}' failed: {err}")
                 def fail():
                     self._busy = False
+                    if hasattr(self, "bottom_nb"):
+                        try:
+                            self.bottom_nb.tab(1, state="normal")
+                        except tk.TclError:
+                            pass
                     if self.on_busy:
                         self.on_busy(False, "")
                     if self.device.is_connected():

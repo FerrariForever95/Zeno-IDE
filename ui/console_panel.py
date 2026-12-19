@@ -308,24 +308,64 @@ class SerialMonitorTab(ttk.Frame):
 class DeviceTerminalTab(SerialMonitorTab):
     """Device Terminal that connects and launches ZenCMD at '/'."""
 
-    def __init__(self, parent, port_provider=None):
+    def __init__(self, parent, port_provider=None, on_before_connect=None):
         super().__init__(parent)
         self._port_provider = port_provider
+        self._on_before_connect = on_before_connect
+        self._active = False
 
     def on_activated(self):
         """Called when the user opens the Device Terminal tab."""
+        self._active = True
         self._refresh_ports()
         if self._port_provider is not None:
             preferred = (self._port_provider() or "").strip()
             if preferred:
                 self.port_var.set(preferred)
+        port = self.port_var.get().strip()
         if not self.device.is_connected():
-            port = self.port_var.get().strip()
             if port and os.path.exists(port):
                 self._connect()
+        else:
+            self._launch_zencmd_silent()
+
+    def on_deactivated(self):
+        """Called when leaving Device Terminal: mute output and send exit 3x silently."""
+        if not self._active:
+            return
+        self._active = False
+        if not self.device.is_connected():
+            return
+        self.device.stop_stream()
+        try:
+            while True:
+                self._rx_queue.get_nowait()
+        except queue.Empty:
+            pass
+        self.connect_btn.configure(text="Connect")
+
+        def exit_silent():
+            try:
+                for _ in range(3):
+                    if not self.device.is_connected():
+                        break
+                    self.device.send_repl_line("exit")
+                    time.sleep(0.08)
+            except Exception:
+                pass
+            finally:
+                self.device.disconnect()
+
+        threading.Thread(target=exit_silent, daemon=True).start()
 
     def _connect(self):
         port = self.port_var.get().strip()
+        if self._on_before_connect is not None:
+            try:
+                if self._on_before_connect(port) is False:
+                    return
+            except Exception:
+                pass
         try:
             baud = int(self.baud_var.get() or 115200)
         except ValueError:
@@ -337,6 +377,11 @@ class DeviceTerminalTab(SerialMonitorTab):
         except Exception as e:
             self.output.append(f"[device_terminal] Failed to open {port}: {e}", "ERROR")
             return
+        self._launch_zencmd_silent()
+
+    def _launch_zencmd_silent(self):
+        """Send import os, os.chdir('/'), import ZenCMD without echoing them to output."""
+        self.device.stop_stream()
 
         def init_zencmd():
             try:
@@ -345,7 +390,7 @@ class DeviceTerminalTab(SerialMonitorTab):
                 if self.device._ser is not None:
                     self.device._ser.reset_input_buffer()
                 for cmd in ("import os", 'os.chdir("/")', "import ZenCMD"):
-                    if not self.device.is_connected():
+                    if not self.device.is_connected() or not self._active:
                         return
                     self.device.send_repl_line(cmd)
                     time.sleep(0.1)
@@ -353,7 +398,7 @@ class DeviceTerminalTab(SerialMonitorTab):
                 # Consume the echoed init commands quietly; forward only ZenCMD's response
                 buf = b""
                 deadline = time.time() + 0.8
-                while time.time() < deadline and self.device.is_connected():
+                while time.time() < deadline and self.device.is_connected() and self._active:
                     ser = self.device._ser
                     if ser is None:
                         break
@@ -361,13 +406,14 @@ class DeviceTerminalTab(SerialMonitorTab):
                     if waiting:
                         buf += ser.read(waiting)
                         if b"import ZenCMD" in buf:
-                            # Wait briefly for ZenCMD prompt/banner after the echo
                             time.sleep(0.12)
                             if ser.in_waiting:
                                 buf += ser.read(ser.in_waiting)
                             break
                     time.sleep(0.02)
 
+                if not self._active:
+                    return
                 marker = b"import ZenCMD"
                 idx = buf.find(marker)
                 if idx != -1:
@@ -375,10 +421,11 @@ class DeviceTerminalTab(SerialMonitorTab):
                     if after_echo:
                         self._rx_queue.put(after_echo.decode("utf-8", errors="replace"))
 
-                if self.device.is_connected():
+                if self.device.is_connected() and self._active:
                     self.device.start_stream(lambda text: self._rx_queue.put(text))
             except Exception as e:
-                self.after(0, lambda err=str(e): self.output.append(f"[device_terminal] Init error: {err}", "ERROR"))
+                if self._active:
+                    self.after(0, lambda err=str(e): self.output.append(f"[device_terminal] Init error: {err}", "ERROR"))
 
         threading.Thread(target=init_zencmd, daemon=True).start()
 
@@ -653,7 +700,11 @@ class ConsolePanel(ttk.Frame):
         self.build_tab = BuildOutputTab(self.nb)
         self.terminal_tab = TerminalTab(self.nb, cwd=cwd)
         self.serial_tab = SerialMonitorTab(self.nb)
-        self.device_terminal_tab = DeviceTerminalTab(self.nb, port_provider=lambda: self.serial_tab.port_var.get())
+        self.device_terminal_tab = DeviceTerminalTab(
+            self.nb,
+            port_provider=lambda: self.serial_tab.port_var.get(),
+            on_before_connect=lambda p: (self.serial_tab._disconnect() if self.serial_tab.device.is_connected() and self.serial_tab.device.port == p else None, True)[1],
+        )
         self.flash_tab = FlashFirmwareTab(self.nb, firmware_manager, layout, serial_tab=self.serial_tab)
 
         self.nb.add(self.build_tab, text="Build Output")
@@ -666,3 +717,5 @@ class ConsolePanel(ttk.Frame):
     def _on_tab_changed(self, event=None):
         if self.nb.select() == str(self.device_terminal_tab):
             self.device_terminal_tab.on_activated()
+        else:
+            self.device_terminal_tab.on_deactivated()

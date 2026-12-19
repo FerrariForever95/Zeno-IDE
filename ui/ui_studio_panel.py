@@ -73,6 +73,7 @@ WIDGET_DEFAULTS = {
     "Tabs":        dict(w=240, h=36, label="Tabs",     color="", extra={"tabs": "Tab 1, Tab 2, Tab 3", "selected": 0}),
     "Chart":       dict(w=180, h=100, label="Chart",   color="", extra={"data": "20, 45, 30, 75, 60", "mode": "line", "min_val": 0, "max_val": 100}),
     "Divider":     dict(w=200, h=4,  label="Divider",  color="", extra={}),
+    "Keyboard":    dict(w=464, h=140, label="Keyboard", color="", extra={"auto_show": True}),
 }
 
 
@@ -182,6 +183,10 @@ WIDGET_PROP_SPECS = {
     ],
     "Divider": [
         ("attr", "color", "Line Color", "color", ""),
+    ],
+    "Keyboard": [
+        ("extra", "auto_show", "Show on Start", "bool", True),
+        *_ACTION_SPECS,
     ],
 }
 
@@ -415,7 +420,7 @@ class UIStudioPanel(ttk.Frame):
         ttk.Label(pal, text="Controls", style="Muted.TLabel").pack(anchor="w", padx=2, pady=(0, 2))
         cgrid = ttk.Frame(pal)
         cgrid.pack(fill="x")
-        for idx, wtype in enumerate(["Button", "Label", "Toggle", "Checkbox", "Slider", "ProgressBar"]):
+        for idx, wtype in enumerate(["Button", "Label", "Toggle", "Checkbox", "Slider", "ProgressBar", "Keyboard"]):
             ttk.Button(
                 cgrid, text=wtype, width=10,
                 command=lambda wt=wtype: self._add_widget(wt),
@@ -513,14 +518,46 @@ class UIStudioPanel(ttk.Frame):
             command=lambda: self._pick_screen_color(self.screen_bg_var, "#000000"),
         ).pack(side="right")
 
-        tree_box = ttk.LabelFrame(right_side, text="UI Elements")
+        tree_box = ttk.LabelFrame(right_side, text="UI Elements Overview")
         tree_box.grid(row=1, column=0, sticky="nsew", pady=(0, 4))
         tree_box.rowconfigure(0, weight=1)
         tree_box.columnconfigure(0, weight=1)
 
-        self.elements_tree = ttk.Treeview(tree_box, show="tree", height=8)
+        elem_nb = ttk.Notebook(tree_box)
+        elem_nb.grid(row=0, column=0, sticky="nsew", padx=2, pady=2)
+
+        # Tab 1 (default): Per-element property overview cards
+        ov_tab = ttk.Frame(elem_nb)
+        ov_tab.rowconfigure(0, weight=1)
+        ov_tab.columnconfigure(0, weight=1)
+        elem_nb.add(ov_tab, text="Overview")
+
+        self._ov_canvas = tk.Canvas(ov_tab, highlightthickness=0, borderwidth=0, height=175)
+        self._ov_canvas.grid(row=0, column=0, sticky="nsew")
+        ov_sb = ttk.Scrollbar(ov_tab, orient="vertical", command=self._ov_canvas.yview)
+        ov_sb.grid(row=0, column=1, sticky="ns")
+        self._ov_canvas.configure(yscrollcommand=ov_sb.set)
+
+        self._ov_inner = ttk.Frame(self._ov_canvas, padding=4)
+        self._ov_win = self._ov_canvas.create_window((0, 0), window=self._ov_inner, anchor="nw")
+        self._ov_inner.bind(
+            "<Configure>",
+            lambda e: self._ov_canvas.configure(scrollregion=self._ov_canvas.bbox("all")),
+        )
+        self._ov_canvas.bind(
+            "<Configure>",
+            lambda e: self._ov_canvas.itemconfigure(self._ov_win, width=e.width),
+        )
+
+        # Tab 2: Compact Treeview
+        tr_tab = ttk.Frame(elem_nb)
+        tr_tab.rowconfigure(0, weight=1)
+        tr_tab.columnconfigure(0, weight=1)
+        elem_nb.add(tr_tab, text="Tree")
+
+        self.elements_tree = ttk.Treeview(tr_tab, show="tree", height=8)
         self.elements_tree.grid(row=0, column=0, sticky="nsew", padx=(4, 0), pady=4)
-        etsb = ttk.Scrollbar(tree_box, orient="vertical", command=self.elements_tree.yview)
+        etsb = ttk.Scrollbar(tr_tab, orient="vertical", command=self.elements_tree.yview)
         etsb.grid(row=0, column=1, sticky="ns", pady=4)
         self.elements_tree.configure(yscrollcommand=etsb.set)
         self.elements_tree.bind("<<TreeviewSelect>>", self._on_tree_select)
@@ -771,17 +808,34 @@ class UIStudioPanel(ttk.Frame):
 
         name = f"{wtype.lower()}_{idx}"
         label = spec["label"] if wtype not in ("Button", "Label", "Checkbox") else f"{spec['label']} {idx}"
-        w = StudioWidget(
-            type=wtype,
-            name=name,
-            x=min(x, sw - spec["w"]),
-            y=min(y, sh - spec["h"]),
-            w=spec["w"],
-            h=spec["h"],
-            label=label,
-            color=spec["color"],
-            extra=dict(spec["extra"]),
-        )
+        if wtype == "Keyboard":
+            x = 8
+            w_dim = max(120, sw - 16)
+            h_dim = min(spec["h"], max(80, sh - 60))
+            y = max(TASKBAR_H + 4, sh - h_dim - 8)
+            w = StudioWidget(
+                type=wtype,
+                name=name,
+                x=x,
+                y=y,
+                w=w_dim,
+                h=h_dim,
+                label=label,
+                color=spec["color"],
+                extra=dict(spec["extra"]),
+            )
+        else:
+            w = StudioWidget(
+                type=wtype,
+                name=name,
+                x=min(x, sw - spec["w"]),
+                y=min(y, sh - spec["h"]),
+                w=spec["w"],
+                h=spec["h"],
+                label=label,
+                color=spec["color"],
+                extra=dict(spec["extra"]),
+            )
         self.widgets.append(w)
         self._select_widget(w)
         self._sync_blocks_palette()
@@ -1105,7 +1159,114 @@ class UIStudioPanel(ttk.Frame):
                 selected_iid = iid
         if selected_iid:
             self.elements_tree.selection_set(selected_iid)
+        self._refresh_elements_overview()
         self._sync_to_project()
+
+    @staticmethod
+    def _widget_overview_summary(w: StudioWidget) -> str:
+        ex = w.extra or {}
+        parts = [f"({w.x}, {w.y}) {w.w}×{w.h}"]
+        if w.type in ("Button", "Label", "Checkbox") and w.label:
+            parts.append(f"text={w.label!r}")
+        elif w.type == "Toggle":
+            parts.append(f"on={bool(ex.get('value', False))}")
+        elif w.type in ("Slider", "ProgressBar"):
+            parts.append(f"val={ex.get('value', 50)} [{ex.get('min_val', 0)}..{ex.get('max_val', 100)}]")
+        elif w.type == "List":
+            parts.append(f"{len(_parse_items(ex.get('items', '')))} items")
+        elif w.type == "Dropdown":
+            parts.append(f"{len(_parse_items(ex.get('options', '')))} opts")
+        elif w.type == "Tabs":
+            parts.append(f"{len(_parse_items(ex.get('tabs', '')))} tabs")
+        elif w.type == "Chart":
+            parts.append(f"{ex.get('mode', 'line')} ({len(_parse_numbers(ex.get('data', '')))} pts)")
+        elif w.type == "Keyboard":
+            parts.append(f"auto_show={bool(ex.get('auto_show', True))}")
+        if w.color:
+            parts.append(f"color={w.color}")
+        if w.action_type and w.action_type != "None":
+            arg = f"({w.action_arg})" if w.action_arg else ""
+            parts.append(f"action={w.action_type}{arg}")
+        return " | ".join(parts)
+
+    def _refresh_elements_overview(self):
+        if not hasattr(self, "_ov_inner"):
+            return
+        for ch in self._ov_inner.winfo_children():
+            ch.destroy()
+        if not self.widgets:
+            ttk.Label(
+                self._ov_inner,
+                text="No widgets placed yet.\nClick a widget on the left to add.",
+                style="Muted.TLabel",
+                justify="center",
+            ).pack(fill="x", padx=6, pady=18)
+            return
+
+        for w in self.widgets:
+            is_sel = w is self.selected
+            card = tk.Frame(
+                self._ov_inner,
+                bg="#26262c" if is_sel else "#1e1e23",
+                highlightthickness=1,
+                highlightbackground="#3b82f6" if is_sel else "#2f2f37",
+                padx=6,
+                pady=4,
+            )
+            card.pack(fill="x", pady=2, padx=2)
+
+            top = tk.Frame(card, bg=card["bg"])
+            top.pack(fill="x")
+            title_lbl = tk.Label(
+                top,
+                text=f"[{w.type}] {w.name}",
+                bg=card["bg"],
+                fg="#ffffff" if is_sel else "#e4e4e7",
+                font=("Segoe UI", 8, "bold"),
+                anchor="w",
+            )
+            title_lbl.pack(side="left", fill="x", expand=True)
+
+            del_btn = tk.Label(
+                top, text="✕", bg=card["bg"], fg="#8b8b96",
+                font=("Segoe UI", 8, "bold"), cursor="hand2", padx=4,
+            )
+            del_btn.pack(side="right")
+            del_btn.bind("<Button-1>", lambda _e, ww=w: self._delete_widget_item(ww))
+
+            edit_btn = tk.Label(
+                top, text="Edit", bg=card["bg"], fg="#60a5fa",
+                font=("Segoe UI", 8), cursor="hand2", padx=4,
+            )
+            edit_btn.pack(side="right")
+            edit_btn.bind("<Button-1>", lambda _e, ww=w: (self._select_widget(ww), self._redraw_canvas(), self._open_widget_popup(ww)))
+
+            prop_lbl = tk.Label(
+                card,
+                text=self._widget_overview_summary(w),
+                bg=card["bg"],
+                fg="#a1a1aa",
+                font=("Segoe UI", 8),
+                anchor="w",
+                justify="left",
+                wraplength=260,
+            )
+            prop_lbl.pack(fill="x", pady=(1, 0))
+
+            for wg in (card, top, title_lbl, prop_lbl):
+                wg.bind("<Button-1>", lambda _e, ww=w: (self._select_widget(ww), self._redraw_canvas()))
+                wg.bind("<Double-Button-1>", lambda _e, ww=w: (self._select_widget(ww), self._redraw_canvas(), self._open_widget_popup(ww)))
+
+    def _delete_widget_item(self, w: StudioWidget):
+        if w in self.widgets:
+            self._push_undo()
+            self.widgets.remove(w)
+            if self.selected is w:
+                self.selected = self.widgets[-1] if self.widgets else None
+            self._populate_inspector()
+            self._refresh_elements_tree()
+            self._sync_blocks_palette()
+            self._redraw_canvas()
 
     def _on_tree_select(self, event=None):
         sel = self.elements_tree.selection()
@@ -1570,6 +1731,38 @@ class UIStudioPanel(ttk.Frame):
                 c.create_line(*pts, fill=col or t["accent"], width=max(2, int(2 * s)))
         elif w.type == "Divider":
             c.create_line(x, y + hh / 2, x + ww, y + hh / 2, fill=col or t["border"], width=max(2, int(2 * s)))
+        elif w.type == "Keyboard":
+            kb_bg = "#101418" if theme_mode == "dark" else "#d0d4dc"
+            kb_key = "#30343c" if theme_mode == "dark" else "#ffffff"
+            kb_act = "#40444c" if theme_mode == "dark" else "#acb2be"
+            kb_fg = "#ffffff" if theme_mode == "dark" else "#141414"
+            c.create_rectangle(x, y, x + ww, y + hh, fill=kb_bg, outline=t["border"])
+            rows = [
+                list("qwertyuiop"),
+                list("asdfghjkl"),
+                ["Aa"] + list("zxcvbnm") + ["DEL"],
+                ["123", "SPACE", "OK"],
+            ]
+            row_h = max(10 * s, (hh - 10 * s) / len(rows))
+            for ri, row in enumerate(rows):
+                ry = y + 4 * s + ri * row_h
+                weights = [
+                    2.6 if k == "SPACE" else (1.5 if k in ("Aa", "DEL", "123", "OK") else 1.0)
+                    for k in row
+                ]
+                tot_w = sum(weights)
+                cx_k = x + 4 * s
+                usable_w = max(20 * s, ww - 8 * s)
+                for k_lbl, kw_ratio in zip(row, weights):
+                    kw = usable_w * (kw_ratio / tot_w) - 2 * s
+                    fill_k = t["accent"] if k_lbl == "OK" else (kb_act if k_lbl in ("Aa", "DEL", "123", "SPACE") else kb_key)
+                    fg_k = "#ffffff" if k_lbl == "OK" else kb_fg
+                    c.create_rectangle(cx_k, ry + s, cx_k + max(4, kw), ry + row_h - 2 * s,
+                                       fill=fill_k, outline=kb_bg)
+                    if kw > 10 * s:
+                        c.create_text(cx_k + kw / 2, ry + row_h / 2, text=k_lbl,
+                                      fill=fg_k, font=("Segoe UI", max(6, int(7 * s))))
+                    cx_k += kw + 2 * s
 
         if w is self.selected:
             c.create_rectangle(x - 2, y - 2, x + ww + 2, y + hh + 2, outline="#ffaa00", dash=(3, 2))
@@ -1842,8 +2035,18 @@ class UIStudioPanel(ttk.Frame):
                 elif w.type == "Divider":
                     col = ce or 'gfx.theme("border")'
                     lines.append(f"    # Divider '{w.name}' drawn via gfx.draw_hline({w.x}, {w.y + w.h // 2}, {w.w}, {col})")
+                elif w.type == "Keyboard":
+                    auto_show = bool(ex.get("auto_show", True))
+                    lines.append(f"    {vname} = gfx.Keyboard(height={w.h}, ok_action={h}, lcd=lcd)")
+                    if auto_show:
+                        lines.append(f"    {vname}.render()")
+                    lines.append(f"    _keyboards.append({vname})")
             lines.append("    return scr")
             lines.append("")
+
+        has_keyboard = any(w.type == "Keyboard" for s in self.screens.values() for w in s.widgets)
+        if has_keyboard:
+            lines.insert(lines.index("screens = {}"), "_keyboards = []")
 
         lines.append("def main():")
         lines.append("    global active_screen")
@@ -1855,6 +2058,7 @@ class UIStudioPanel(ttk.Frame):
             "",
             "    while running:",
             "        active_screen.poll()",
+            *(["        for _kb in _keyboards:\n            _kb.check_touch()"] if has_keyboard else []),
             "        time.sleep_ms(20)",
             "",
             "    active_screen.close(animate=False)",

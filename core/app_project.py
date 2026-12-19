@@ -170,6 +170,24 @@ def parse_graphics_script(code: str) -> Optional[dict]:
                         scr_meta["exit_btn"] = eb
                 continue
 
+            if cls_name in ("VirtualKeyboard", "Keyboard", "VitualKeyboard"):
+                vname = st.targets[0].id if (len(st.targets) == 1 and isinstance(st.targets[0], ast.Name)) else "keyboard_1"
+                kb_h = int(_lit(kw.get("height") or (call.args[0] if call.args else None), 140) or 140)
+                sw, sh = (320, 480) if scr_meta["orientation"].startswith("Portrait") else (480, 320)
+                kb_h = min(kb_h, max(80, sh - 60))
+                scr_meta["widgets"].append({
+                    "type": "Keyboard",
+                    "name": vname,
+                    "x": 8,
+                    "y": max(35, sh - kb_h - 8),
+                    "w": sw - 16,
+                    "h": kb_h,
+                    "label": "Keyboard",
+                    "color": "",
+                    "extra": {"auto_show": True},
+                })
+                continue
+
             wtype = _WIDGET_CLASS_MAP.get(cls_name)
             if not wtype:
                 continue

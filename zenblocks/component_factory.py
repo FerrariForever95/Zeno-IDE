@@ -53,7 +53,7 @@ class ComponentBlockFactory:
         """Pre-registers all dynamic UI component blocks based on current Designer widgets."""
         for w in widgets:
             w_name = getattr(w, "name", None) or getattr(w, "label", "Widget").replace(" ", "_")
-            if w.type in ["Button", "Checkbox", "Slider", "Toggle", "List", "Dropdown", "Tabs"]:
+            if w.type in ["Button", "Checkbox", "Slider", "Toggle", "List", "Dropdown", "Tabs", "Keyboard"]:
                 ComponentBlockFactory.create_event_block(w_name)
 
             if w.type in ["Button", "Label"]:

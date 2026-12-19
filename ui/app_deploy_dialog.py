@@ -34,8 +34,9 @@ class AppDeployDialog(tk.Toplevel):
         app_name: str,
         code: str,
         logo_bmp: Optional[bytes] = None,
+        logo_filename: str = "logo.bmp",
         device: Optional[MicroPythonDevice] = None,
-        on_logo_updated: Optional[Callable[[bytes], None]] = None,
+        on_logo_updated: Optional[Callable[[bytes, str], None]] = None,
     ):
         super().__init__(parent)
         self.title("Build & Save Zeno OS Application")
@@ -57,6 +58,7 @@ class AppDeployDialog(tk.Toplevel):
         self.reset_var = tk.BooleanVar(value=False)
 
         self.logo_bmp = logo_bmp or generate_default_logo_bmp(self.app_name_var.get())
+        self.logo_filename = logo_filename or "logo.bmp"
         self._tk_logo = None
         self._busy = False
 
@@ -141,13 +143,20 @@ class AppDeployDialog(tk.Toplevel):
             self.port_var.set(ports[0])
 
     def _edit_logo(self):
-        dlg = LogoEditorDialog(self, app_name=self.app_name_var.get(), initial_bmp=self.logo_bmp)
+        dlg = LogoEditorDialog(
+            self, app_name=self.app_name_var.get(),
+            initial_bmp=self.logo_bmp, initial_filename=self.logo_filename,
+        )
         self.wait_window(dlg)
         if dlg.result_bmp:
             self.logo_bmp = dlg.result_bmp
+            self.logo_filename = dlg.result_filename or "logo.bmp"
             self._update_logo_preview()
             if self.on_logo_updated:
-                self.on_logo_updated(self.logo_bmp)
+                try:
+                    self.on_logo_updated(self.logo_bmp, self.logo_filename)
+                except TypeError:
+                    self.on_logo_updated(self.logo_bmp)
 
     def _update_logo_preview(self):
         try:
@@ -168,6 +177,7 @@ class AppDeployDialog(tk.Toplevel):
             code=self.code,
             permissions=self.perms_var.get().strip() or DEFAULT_PERMISSIONS,
             logo_bmp_bytes=self.logo_bmp,
+            logo_filename=self.logo_filename,
         )
 
     def _save_local(self):

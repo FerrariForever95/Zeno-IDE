@@ -12,6 +12,7 @@ Supports:
 """
 
 import io
+from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, messagebox, colorchooser, simpledialog
 from typing import Optional
@@ -23,21 +24,32 @@ PREVIEW_SIZE = 320
 
 
 class LogoEditorDialog(tk.Toplevel):
-    """Modal dialog returning 50x50 24-bit BMP bytes via `.result_bmp`."""
+    """Modal dialog returning 50x50 logo bytes via `.result_bmp` and `.result_filename`."""
 
-    def __init__(self, parent, app_name: str = "App", initial_bmp: Optional[bytes] = None):
+    def __init__(
+        self,
+        parent,
+        app_name: str = "App",
+        initial_bmp: Optional[bytes] = None,
+        initial_filename: str = "logo.bmp",
+    ):
         super().__init__(parent)
-        self.title("Logo Editor — Zeno OS App Icon (50×50 BMP)")
-        self.geometry("700x500")
+        self.title("Logo Editor — Zeno OS App Icon (50×50 PNG / JPG / BMP)")
+        self.geometry("700x520")
         self.resizable(False, False)
         self.transient(parent.winfo_toplevel())
         self.grab_set()
 
         self.app_name = app_name
         self.result_bmp: Optional[bytes] = None
+        self.result_filename: str = initial_filename or "logo.bmp"
         self._undo_stack = []
         self._tk_preview = None
         self._tk_actual = None
+
+        ext = Path(self.result_filename).suffix.lower()
+        init_fmt = "PNG" if ext == ".png" else ("JPG" if ext in (".jpg", ".jpeg") else "BMP")
+        self.format_var = tk.StringVar(value=init_fmt)
 
         try:
             from PIL import Image, ImageDraw, ImageTk
@@ -121,8 +133,16 @@ class LogoEditorDialog(tk.Toplevel):
         )
         self.actual_canvas.pack(pady=(0, 16))
 
-        ttk.Button(right, text="Use Logo (50×50 BMP)", command=self._confirm).pack(fill="x", pady=4)
-        ttk.Button(right, text="Export BMP...", command=self._export_file).pack(fill="x", pady=4)
+        ttk.Label(right, text="Output Format:", font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(0, 4))
+        fmt_cb = ttk.Combobox(
+            right, textvariable=self.format_var,
+            values=["BMP", "PNG", "JPG"], state="readonly", width=10,
+        )
+        fmt_cb.pack(fill="x", pady=(0, 10))
+        fmt_cb.bind("<<ComboboxSelected>>", lambda *_: self._render())
+
+        ttk.Button(right, text="Use Logo (50×50)", command=self._confirm).pack(fill="x", pady=4)
+        ttk.Button(right, text="Export Logo...", command=self._export_file).pack(fill="x", pady=4)
         ttk.Button(right, text="Cancel", command=self.destroy).pack(fill="x", pady=4)
 
     def _push_undo(self):
@@ -146,7 +166,17 @@ class LogoEditorDialog(tk.Toplevel):
             return
         try:
             self._push_undo()
-            self.image = self._PIL_Image.open(path).convert("RGB")
+            opened = self._PIL_Image.open(path)
+            ext = Path(path).suffix.lower()
+            if ext == ".png":
+                self.format_var.set("PNG")
+                self.image = opened.convert("RGBA") if opened.mode in ("RGBA", "LA", "P") else opened.convert("RGB")
+            elif ext in (".jpg", ".jpeg"):
+                self.format_var.set("JPG")
+                self.image = opened.convert("RGB")
+            else:
+                self.format_var.set("BMP")
+                self.image = opened.convert("RGB")
             self._crop_rect = None
             self._render()
         except Exception as e:
@@ -269,25 +299,46 @@ class LogoEditorDialog(tk.Toplevel):
         self.actual_canvas.delete("all")
         self.actual_canvas.create_image(2, 2, anchor="nw", image=self._tk_actual)
 
-        self.dim_label.configure(text=f"Current size: {self.image.width} × {self.image.height} px (exports as 50 × 50 BMP)")
+        fmt = self.format_var.get() or "BMP"
+        self.dim_label.configure(text=f"Current size: {self.image.width} × {self.image.height} px (exports as 50 × 50 {fmt})")
 
-    def _to_bmp_bytes(self) -> bytes:
-        out_img = self.image.resize(ICON_SIZE, self._PIL_Image.LANCZOS).convert("RGB")
+    def _logo_ext(self) -> str:
+        fmt = (self.format_var.get() or "BMP").upper()
+        if fmt == "PNG":
+            return "png"
+        if fmt in ("JPG", "JPEG"):
+            return "jpg"
+        return "bmp"
+
+    def _to_logo_bytes(self) -> bytes:
+        fmt = (self.format_var.get() or "BMP").upper()
+        out_img = self.image.resize(ICON_SIZE, self._PIL_Image.LANCZOS)
         buf = io.BytesIO()
-        out_img.save(buf, format="BMP")
+        if fmt == "PNG":
+            if out_img.mode not in ("RGB", "RGBA"):
+                out_img = out_img.convert("RGBA")
+            out_img.save(buf, format="PNG")
+        elif fmt in ("JPG", "JPEG"):
+            out_img.convert("RGB").save(buf, format="JPEG", quality=92)
+        else:
+            out_img.convert("RGB").save(buf, format="BMP")
         return buf.getvalue()
 
     def _export_file(self):
+        ext = self._logo_ext()
+        fname = f"logo.{ext}"
         path = ask_save_file(
-            parent=self, title="Export logo.bmp", initialfile="logo.bmp",
-            defaultextension=".bmp", filetypes=[("BMP", "*.bmp")],
+            parent=self, title=f"Export {fname}", initialfile=fname,
+            defaultextension=f".{ext}",
+            filetypes=[("PNG", "*.png"), ("JPEG", "*.jpg *.jpeg"), ("BMP", "*.bmp")],
         )
         if not path:
             return
         with open(path, "wb") as f:
-            f.write(self._to_bmp_bytes())
+            f.write(self._to_logo_bytes())
         messagebox.showinfo("Exported", f"Saved 50×50 logo to:\n{path}", parent=self)
 
     def _confirm(self):
-        self.result_bmp = self._to_bmp_bytes()
+        self.result_bmp = self._to_logo_bytes()
+        self.result_filename = f"logo.{self._logo_ext()}"
         self.destroy()

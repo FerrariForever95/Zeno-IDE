@@ -30,12 +30,18 @@ class AppBundleSpec:
     code: str
     permissions: str = DEFAULT_PERMISSIONS
     logo_bmp_bytes: Optional[bytes] = None
+    logo_filename: str = "logo.bmp"
 
 
-def build_metadata_txt(app_name: str, permissions: str = DEFAULT_PERMISSIONS) -> str:
+def build_metadata_txt(
+    app_name: str,
+    permissions: str = DEFAULT_PERMISSIONS,
+    logo_filename: str = "logo.bmp",
+) -> str:
     """Generate metadata.txt with all three required keys (case-sensitive name)."""
     perms = (permissions or DEFAULT_PERMISSIONS).strip()
-    return f"name={app_name}\nlogo=logo.bmp\npermissions={perms}\n"
+    logo_name = Path(logo_filename or "logo.bmp").name or "logo.bmp"
+    return f"name={app_name}\nlogo={logo_name}\npermissions={perms}\n"
 
 
 def generate_default_logo_bmp(app_name: str, bg_rgb=(37, 99, 235), fg_rgb=(255, 255, 255)) -> bytes:
@@ -72,7 +78,7 @@ def generate_default_logo_bmp(app_name: str, bg_rgb=(37, 99, 235), fg_rgb=(255, 
 
 
 def export_app_bundle_local(spec: AppBundleSpec, dest_parent: Path) -> Path:
-    """Write <dest_parent>/<AppName>/{<AppName>.py, metadata.txt, logo.bmp}."""
+    """Write <dest_parent>/<AppName>/{<AppName>.py, metadata.txt, <logo>}."""
     name = spec.app_name.strip()
     if not name or "/" in name or "\\" in name:
         raise ValueError(f"Invalid app name: {spec.app_name!r}")
@@ -80,12 +86,13 @@ def export_app_bundle_local(spec: AppBundleSpec, dest_parent: Path) -> Path:
     app_dir = Path(dest_parent) / name
     app_dir.mkdir(parents=True, exist_ok=True)
 
+    logo_name = Path(spec.logo_filename or "logo.bmp").name or "logo.bmp"
     (app_dir / f"{name}.py").write_text(spec.code, encoding="utf-8")
     (app_dir / "metadata.txt").write_text(
-        build_metadata_txt(name, spec.permissions), encoding="utf-8"
+        build_metadata_txt(name, spec.permissions, logo_name), encoding="utf-8"
     )
     logo_bytes = spec.logo_bmp_bytes or generate_default_logo_bmp(name)
-    (app_dir / "logo.bmp").write_bytes(logo_bytes)
+    (app_dir / logo_name).write_bytes(logo_bytes)
 
     log.info(f"Exported Zeno app bundle '{name}' to {app_dir}")
     return app_dir
@@ -119,13 +126,14 @@ def deploy_app_to_device(
     emit(f"Uploading {name}.py ...")
     device.write_file(f"{app_dir}/{name}.py", spec.code.encode("utf-8"))
 
+    logo_name = Path(spec.logo_filename or "logo.bmp").name or "logo.bmp"
     emit("Uploading metadata.txt ...")
-    meta = build_metadata_txt(name, spec.permissions).encode("utf-8")
+    meta = build_metadata_txt(name, spec.permissions, logo_name).encode("utf-8")
     device.write_file(f"{app_dir}/metadata.txt", meta)
 
-    emit("Uploading logo.bmp (50x50) ...")
+    emit(f"Uploading {logo_name} (50x50) ...")
     logo_bytes = spec.logo_bmp_bytes or generate_default_logo_bmp(name)
-    device.write_file(f"{app_dir}/logo.bmp", logo_bytes)
+    device.write_file(f"{app_dir}/{logo_name}", logo_bytes)
 
     reg_output = ""
     if run_pkg_register:

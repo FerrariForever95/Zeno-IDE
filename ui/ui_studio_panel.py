@@ -265,6 +265,7 @@ class UIStudioPanel(ttk.Frame):
         self.device_provider = device_provider
         self.blocks_provider = blocks_provider
         self.logo_bmp_bytes: Optional[bytes] = None
+        self.logo_filename: str = "logo.bmp"
 
         self.screens: dict[str, StudioScreen] = {
             "Screen1": StudioScreen(name="Screen1", title="Screen 1"),
@@ -1657,10 +1658,12 @@ class UIStudioPanel(ttk.Frame):
             self,
             app_name=self.app_name_var.get().strip() or "App",
             initial_bmp=self.logo_bmp_bytes,
+            initial_filename=self.logo_filename,
         )
         self.wait_window(dlg)
         if getattr(dlg, "result_bmp", None):
             self.logo_bmp_bytes = dlg.result_bmp
+            self.logo_filename = getattr(dlg, "result_filename", "logo.bmp")
 
     def _open_app_deploy(self):
         code = self.generate_code()
@@ -1671,8 +1674,12 @@ class UIStudioPanel(ttk.Frame):
             app_name=app_name,
             code=code,
             logo_bmp=self.logo_bmp_bytes,
+            logo_filename=self.logo_filename,
             device=dev,
-            on_logo_updated=lambda b: setattr(self, "logo_bmp_bytes", b),
+            on_logo_updated=lambda b, fn="logo.bmp": (
+                setattr(self, "logo_bmp_bytes", b),
+                setattr(self, "logo_filename", fn),
+            ),
         )
 
     def _send_to_editor(self):

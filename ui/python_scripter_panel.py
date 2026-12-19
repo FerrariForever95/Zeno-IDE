@@ -289,9 +289,14 @@ class PythonScripterPanel(ttk.Frame):
             if self._busy:
                 self.bottom_nb.select(0)
                 return
+            self._was_on_device_term = True
             self.device_terminal_tab.on_activated()
         else:
+            was_dev = getattr(self, "_was_on_device_term", False)
+            self._was_on_device_term = False
             self.device_terminal_tab.on_deactivated()
+            if was_dev and self.device.is_connected():
+                self.after(450, lambda: self.device.is_connected() and self.refresh_device_files(show_popup=False))
 
     # ── Public helper for UI Studio handoff & App Project sync ────────────
     def open_generated_code(self, title: str, code: str):
@@ -447,6 +452,7 @@ class PythonScripterPanel(ttk.Frame):
     def _toggle_connect(self):
         if self.device.is_connected():
             self.device.disconnect()
+            self._has_listed_once = False
             self.connect_btn.configure(text="Connect")
             self.status_lbl.configure(text="● Disconnected", foreground="#f14c4c")
             self.console.append("[scripter] Disconnected.")
@@ -490,12 +496,13 @@ class PythonScripterPanel(ttk.Frame):
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _run_device_task(self, label: str, fn, on_success=None):
+    def _run_device_task(self, label: str, fn, on_success=None, show_popup: bool = True):
         if not self.device.is_connected():
             messagebox.showwarning("Device", "Connect to a MicroPython device first.")
             return
         if self._busy:
-            messagebox.showinfo("Device", "Another device operation is in progress.")
+            if show_popup:
+                messagebox.showinfo("Device", "Another device operation is in progress.")
             return
         self._busy = True
         self.status_lbl.configure(text=f"Busy: {label}...", foreground="#e5c07b")
@@ -507,36 +514,41 @@ class PythonScripterPanel(ttk.Frame):
         if self.on_busy:
             self.on_busy(True, f"{label}...")
 
-        # Modal progress popup blocking conflicting actions until operation finishes
-        popup = tk.Toplevel(self)
-        popup.title("Device Operation")
-        popup.resizable(False, False)
-        popup.transient(self.winfo_toplevel())
-        popup.protocol("WM_DELETE_WINDOW", lambda: None)
+        popup = None
+        pbar = None
+        if show_popup:
+            # Modal progress popup on first listing / explicit interactive ops
+            popup = tk.Toplevel(self)
+            popup.title("Device Operation")
+            popup.resizable(False, False)
+            popup.transient(self.winfo_toplevel())
+            popup.protocol("WM_DELETE_WINDOW", lambda: None)
 
-        pf = ttk.Frame(popup, padding=(18, 14))
-        pf.pack(fill="both", expand=True)
-        ttk.Label(pf, text=f"{label}...", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(0, 8))
-        pbar = ttk.Progressbar(pf, mode="indeterminate", length=300)
-        pbar.pack(fill="x", pady=(0, 6))
-        pbar.start(12)
-        ttk.Label(pf, text="Please wait for the device to respond.", style="Muted.TLabel").pack(anchor="w")
+            pf = ttk.Frame(popup, padding=(18, 14))
+            pf.pack(fill="both", expand=True)
+            ttk.Label(pf, text=f"{label}...", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(0, 8))
+            pbar = ttk.Progressbar(pf, mode="indeterminate", length=300)
+            pbar.pack(fill="x", pady=(0, 6))
+            pbar.start(12)
+            ttk.Label(pf, text="Please wait for the device to respond.", style="Muted.TLabel").pack(anchor="w")
 
-        popup.update_idletasks()
-        root = self.winfo_toplevel()
-        px = root.winfo_rootx() + max(0, (root.winfo_width() - popup.winfo_reqwidth()) // 2)
-        py = root.winfo_rooty() + max(0, (root.winfo_height() - popup.winfo_reqheight()) // 2)
-        popup.geometry(f"+{px}+{py}")
-        popup.grab_set()
+            popup.update_idletasks()
+            root = self.winfo_toplevel()
+            px = root.winfo_rootx() + max(0, (root.winfo_width() - popup.winfo_reqwidth()) // 2)
+            py = root.winfo_rooty() + max(0, (root.winfo_height() - popup.winfo_reqheight()) // 2)
+            popup.geometry(f"+{px}+{py}")
+            popup.grab_set()
 
         def finish_ui():
             self._busy = False
-            try:
-                pbar.stop()
-                popup.grab_release()
-                popup.destroy()
-            except tk.TclError:
-                pass
+            if popup is not None:
+                try:
+                    if pbar is not None:
+                        pbar.stop()
+                    popup.grab_release()
+                    popup.destroy()
+                except tk.TclError:
+                    pass
             if hasattr(self, "bottom_nb"):
                 try:
                     self.bottom_nb.tab(1, state="normal")
@@ -567,14 +579,18 @@ class PythonScripterPanel(ttk.Frame):
         threading.Thread(target=worker, daemon=True).start()
 
     # ── Device File Browsing & Search ─────────────────────────────────────
-    def refresh_device_files(self):
+    def refresh_device_files(self, show_popup: Optional[bool] = None):
+        if show_popup is None:
+            show_popup = not getattr(self, "_has_listed_once", False)
         self._run_device_task(
             "Listing device files",
             lambda: self.device.walk_files("/"),
             on_success=self._on_device_files_loaded,
+            show_popup=show_popup,
         )
 
     def _on_device_files_loaded(self, entries: list[DeviceEntry]):
+        self._has_listed_once = True
         self._device_entries = entries
         self._render_device_tree()
 

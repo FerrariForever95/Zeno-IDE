@@ -151,16 +151,17 @@ class ZenoIDE(tk.Tk):
         style.configure("TFrame", background=t["panel"])
         style.configure("TLabel", background=t["panel"], foreground=t["fg"])
         style.configure("Muted.TLabel", background=t["panel"], foreground=t["muted"])
-        style.configure("TButton", background=t["surface"], foreground=t["fg"],
-                        borderwidth=1, relief="flat", padding=(8, 4))
-        style.map("TButton",
-                  background=[("active", t["accent"]), ("pressed", t["accent_hover"])],
-                  foreground=[("active", "#ffffff"), ("pressed", "#ffffff")])
-        style.configure("Accent.TButton", background=t["accent"], foreground="#ffffff",
+        style.configure("TButton", background=t["panel"], foreground=t["fg"],
                         borderwidth=0, relief="flat", padding=(10, 4))
+        style.map("TButton",
+                  background=[("active", t["panel"]), ("pressed", t["panel"])],
+                  foreground=[("active", "#ffffff"), ("pressed", "#ffffff"), ("disabled", t["muted"])])
+        style.configure("Accent.TButton", background=t["panel"], foreground="#ffffff",
+                        borderwidth=0, relief="flat", padding=(12, 4))
         style.map("Accent.TButton",
-                  background=[("active", t["accent_hover"]), ("pressed", t["accent_hover"])],
-                  foreground=[("active", "#ffffff"), ("pressed", "#ffffff")])
+                  background=[("active", t["panel"]), ("pressed", t["panel"])],
+                  foreground=[("active", "#ffffff"), ("pressed", "#ffffff"), ("disabled", t["muted"])])
+        self._install_rounded_buttons(style, mode, t)
         style.configure("TCheckbutton", background=t["panel"], foreground=t["fg"])
         style.map("TCheckbutton", background=[("active", t["panel"])])
         style.configure("TRadiobutton", background=t["panel"], foreground=t["fg"])
@@ -188,6 +189,94 @@ class ZenoIDE(tk.Tk):
                         borderwidth=0, arrowcolor=t["muted"])
         style.configure("TLabelFrame", background=t["panel"], foreground=t["fg"], bordercolor=t["border"])
         style.configure("TLabelFrame.Label", background=t["panel"], foreground=t["muted"])
+
+    def _install_rounded_buttons(self, style: ttk.Style, mode: str, t: dict):
+        """Render 9-slice rounded-rectangle elements for all ttk.Button widgets."""
+        try:
+            from PIL import Image, ImageDraw, ImageTk
+        except ImportError:
+            return
+
+        if not hasattr(self, "_rounded_btn_imgs"):
+            self._rounded_btn_imgs = {}
+
+        def make_pill(fill_hex: str, border_hex: str, radius: int = 7):
+            scale = 2
+            w, h = 36 * scale, 28 * scale
+            r = radius * scale
+            img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+            draw = ImageDraw.Draw(img)
+            draw.rounded_rectangle(
+                [0, 0, w - 1, h - 1],
+                radius=r,
+                fill=fill_hex,
+                outline=border_hex,
+                width=scale if border_hex else 0,
+            )
+            img = img.resize((36, 28), Image.LANCZOS)
+            return ImageTk.PhotoImage(img)
+
+        btn_el = f"RoundedBtn.{mode}"
+        acc_el = f"RoundedAccent.{mode}"
+
+        if btn_el not in style.element_names():
+            imgs = [
+                make_pill(t["surface"], t["border"]),
+                make_pill(t["accent"], t["accent"]),
+                make_pill(t["accent_hover"], t["accent_hover"]),
+                make_pill(t["bg"], t["border"]),
+            ]
+            self._rounded_btn_imgs[btn_el] = imgs
+            style.element_create(
+                btn_el, "image", imgs[0],
+                ("pressed", imgs[2]),
+                ("active", imgs[1]),
+                ("disabled", imgs[3]),
+                border=9, sticky="nswe",
+            )
+
+        if acc_el not in style.element_names():
+            imgs = [
+                make_pill(t["accent"], t["accent"]),
+                make_pill(t["accent_hover"], t["accent_hover"]),
+                make_pill(t["accent_hover"], t["accent_hover"]),
+                make_pill(t["surface"], t["border"]),
+            ]
+            self._rounded_btn_imgs[acc_el] = imgs
+            style.element_create(
+                acc_el, "image", imgs[0],
+                ("pressed", imgs[2]),
+                ("active", imgs[1]),
+                ("disabled", imgs[3]),
+                border=9, sticky="nswe",
+            )
+
+        style.layout("TButton", [
+            (btn_el, {
+                "sticky": "nswe",
+                "children": [
+                    ("Button.padding", {
+                        "sticky": "nswe",
+                        "children": [
+                            ("Button.label", {"sticky": "nswe"})
+                        ],
+                    })
+                ],
+            })
+        ])
+        style.layout("Accent.TButton", [
+            (acc_el, {
+                "sticky": "nswe",
+                "children": [
+                    ("Button.padding", {
+                        "sticky": "nswe",
+                        "children": [
+                            ("Button.label", {"sticky": "nswe"})
+                        ],
+                    })
+                ],
+            })
+        ])
 
     def _toggle_ide_theme(self):
         new_mode = "dark" if self._ide_theme == "light" else "light"

@@ -320,7 +320,6 @@ class UIStudioPanel(ttk.Frame):
         self._refresh_elements_tree()
         self._redraw_canvas()
         self._sync_to_project()
-        self.app_name_var.trace_add("write", lambda *_: self._sync_to_project())
         if self.app_project is not None:
             self.app_project.add_listener(
                 lambda src: self.refresh_from_project() if src != "studio" else None
@@ -340,7 +339,10 @@ class UIStudioPanel(ttk.Frame):
         bar.grid(row=0, column=0, sticky="ew", padx=8, pady=(6, 4))
 
         ttk.Label(bar, text="App:").pack(side="left", padx=(0, 4))
-        ttk.Entry(bar, textvariable=self.app_name_var, width=14).pack(side="left", padx=2)
+        app_ent = ttk.Entry(bar, textvariable=self.app_name_var, width=14)
+        app_ent.pack(side="left", padx=2)
+        app_ent.bind("<Return>", lambda *_: self._sync_to_project())
+        app_ent.bind("<FocusOut>", lambda *_: self._sync_to_project())
         ttk.Button(bar, text="Logo...", command=self._open_logo_editor).pack(side="left", padx=(6, 2))
 
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=8)

@@ -212,7 +212,8 @@ class PythonScripterPanel(ttk.Frame):
         search_row.columnconfigure(1, weight=1)
         ttk.Label(search_row, text="Search:").grid(row=0, column=0, padx=(0, 4))
         self.search_var = tk.StringVar()
-        self.search_var.trace_add("write", lambda *_: self._render_device_tree())
+        self._search_after_id = None
+        self.search_var.trace_add("write", lambda *_: self._schedule_device_tree_render())
         ttk.Entry(search_row, textvariable=self.search_var).grid(row=0, column=1, sticky="ew")
 
         self.device_tree = ttk.Treeview(left, columns=("size",), show="tree headings")
@@ -611,6 +612,11 @@ class PythonScripterPanel(ttk.Frame):
         self._has_listed_once = True
         self._device_entries = entries
         self._render_device_tree()
+
+    def _schedule_device_tree_render(self):
+        if getattr(self, "_search_after_id", None) is not None:
+            self.after_cancel(self._search_after_id)
+        self._search_after_id = self.after(180, self._render_device_tree)
 
     def _render_device_tree(self):
         self.device_tree.delete(*self.device_tree.get_children())

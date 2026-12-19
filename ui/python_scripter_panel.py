@@ -114,6 +114,7 @@ class PythonScripterPanel(ttk.Frame):
         ttk.Button(row2, text="Save (Ctrl+S)", command=lambda: self.save_active()).pack(side="left", padx=2)
 
         ttk.Button(row2, text="Build & Deploy App...", style="Accent.TButton", command=self._open_app_builder).pack(side="right", padx=2)
+        ttk.Button(row2, text="View in UI Editor", command=self._sync_script_to_studio).pack(side="right", padx=2)
         ttk.Button(row2, text="Edit Logo (50×50)...", command=self._open_logo_editor).pack(side="right", padx=2)
 
     # ── Body: App Project + Device Explorer (Left) | Editor + REPL (Right) ─

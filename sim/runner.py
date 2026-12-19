@@ -6,8 +6,11 @@ Usage:
 """
 
 import builtins
+import json
 from multiprocessing import shared_memory
 import os
+import random
+import struct
 import sys
 import threading
 import time
@@ -69,6 +72,71 @@ def _install_vector_shim():
     sys.modules["vector"] = vec
 
 
+class _StubObj:
+    def __init__(self, name="stub"):
+        self._name = name
+
+    def __getattr__(self, item):
+        return _StubObj(f"{self._name}.{item}")
+
+    def __call__(self, *args, **kwargs):
+        return _StubObj(f"{self._name}()")
+
+    def __bool__(self):
+        return False
+
+    def __int__(self):
+        return 0
+
+    def __float__(self):
+        return 0.0
+
+    def __str__(self):
+        return ""
+
+    def __iter__(self):
+        return iter(())
+
+
+def _make_stub_module(name: str) -> types.ModuleType:
+    mod = types.ModuleType(name)
+    mod.__getattr__ = lambda attr, n=name: _StubObj(f"{n}.{attr}")
+    return mod
+
+
+def _install_mp_aliases_and_safe_import():
+    sys.modules.setdefault("utime", time)
+    sys.modules.setdefault("uos", os)
+    sys.modules.setdefault("ujson", json)
+    sys.modules.setdefault("ustruct", struct)
+    sys.modules.setdefault("urandom", random)
+
+    mp_mod = types.ModuleType("micropython")
+    mp_mod.const = lambda x: x
+    sys.modules.setdefault("micropython", mp_mod)
+
+    # Pre-stub Zeno/ESP32 device-only modules so OSBuild copies don't run interactive shells or hardware probes
+    for dev_mod in ("ZenCMD", "Services", "machine", "network", "esp32", "esp", "bluetooth", "sdcard"):
+        sys.modules.setdefault(dev_mod, _make_stub_module(dev_mod))
+
+    orig_import = builtins.__import__
+    stdlib_dir = os.path.dirname(os.__file__)
+
+    def safe_import(name, globals=None, locals=None, fromlist=(), level=0):
+        try:
+            return orig_import(name, globals, locals, fromlist, level)
+        except ImportError:
+            caller_file = (globals or {}).get("__file__", "") or ""
+            if name in ("Graphics", "lcd", "touch", "framebuf", "zeno") or name.startswith("_") or caller_file.startswith(stdlib_dir):
+                raise
+            print(f"[sim] Ignoring missing device module '{name}' (UI-only mode)", flush=True)
+            mod = _make_stub_module(name)
+            sys.modules[name] = mod
+            return mod
+
+    builtins.__import__ = safe_import
+
+
 def _start_touch_reader():
     def _reader():
         for raw_line in sys.stdin:
@@ -117,6 +185,8 @@ def main():
 
     if "vector" not in sys.modules:
         _install_vector_shim()
+
+    _install_mp_aliases_and_safe_import()
 
     if graphics_dir and os.path.isdir(graphics_dir) and graphics_dir not in sys.path:
         sys.path.insert(0, graphics_dir)

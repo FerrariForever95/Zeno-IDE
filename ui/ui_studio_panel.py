@@ -351,9 +351,42 @@ class UIStudioPanel(ttk.Frame):
         ttk.Button(bar, text="Load .zui", command=self._load_design).pack(side="left", padx=2)
 
         ttk.Button(bar, text="Deploy to Device...", style="Accent.TButton", command=self._open_app_deploy).pack(side="right", padx=2)
+        ttk.Button(bar, text="Save App to Computer...", command=self._save_app_to_computer).pack(side="right", padx=2)
         ttk.Button(bar, text="▶ Simulate", command=self._run_simulator).pack(side="right", padx=2)
         self._save_py_btn = ttk.Button(bar, text="Save .py...", command=self._save_to_repo)
         self._save_py_btn.pack(side="right", padx=2)
+
+    def _save_app_to_computer(self):
+        """Export the complete app folder (<AppName>/<AppName>.py, metadata.txt, logo) to a chosen directory."""
+        self._sync_to_project()
+        app_name = _safe_ident(self.app_name_var.get() or self.app_project.app_name, "MyZenoApp")
+        dest_root = ask_directory(
+            parent=self,
+            title="Select Destination Folder for App Copy",
+            initialdir=str(Path.home()),
+        )
+        if not dest_root:
+            return
+        app_dir = Path(dest_root) / app_name
+        try:
+            app_dir.mkdir(parents=True, exist_ok=True)
+            code = (
+                self._patched_scripter_code()
+                if (self._scripter_mode and self.app_project.script_code.strip())
+                else self.generate_code()
+            )
+            (app_dir / f"{app_name}.py").write_text(code, encoding="utf-8")
+            (app_dir / "metadata.txt").write_text(self.app_project.get_metadata_text(), encoding="utf-8")
+            logo_fn = self.logo_filename or self.app_project.logo_filename or "logo.bmp"
+            if self.logo_bmp_bytes:
+                (app_dir / logo_fn).write_bytes(self.logo_bmp_bytes)
+            messagebox.showinfo(
+                "Saved App",
+                f"Saved complete app '{app_name}' to:\n{app_dir}",
+                parent=self,
+            )
+        except Exception as e:
+            messagebox.showerror("Save App Failed", str(e), parent=self)
 
     def _set_scripter_mode(self, enabled: bool):
         self._scripter_mode = bool(enabled)

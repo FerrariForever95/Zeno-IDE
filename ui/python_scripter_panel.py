@@ -116,7 +116,8 @@ class PythonScripterPanel(ttk.Frame):
         ttk.Button(row2, text="Save (Ctrl+S)", command=lambda: self.save_active()).pack(side="left", padx=2)
 
         ttk.Button(row2, text="Build & Deploy App...", style="Accent.TButton", command=self._open_app_builder).pack(side="right", padx=2)
-        ttk.Button(row2, text="Open App in UI Editor...", command=self._open_app_in_ui_editor).pack(side="right", padx=2)
+        ttk.Button(row2, text="Save App to Computer...", command=self._save_app_to_computer).pack(side="right", padx=2)
+        ttk.Button(row2, text="Open App from Computer...", command=self._open_app_in_ui_editor).pack(side="right", padx=2)
         ttk.Button(row2, text="View in UI Editor", command=self._sync_script_to_studio).pack(side="right", padx=2)
         ttk.Button(row2, text="Edit Logo (50×50)...", command=self._open_logo_editor).pack(side="right", padx=2)
 
@@ -440,6 +441,39 @@ class PythonScripterPanel(ttk.Frame):
         )
         if chosen:
             self._open_local_app_folder(Path(chosen))
+
+    def _save_app_to_computer(self):
+        """Save an entire copy of the active app (<AppName>.py, metadata.txt, logo) to a computer directory."""
+        active = self.editor._get_active_tab()
+        if active is not None:
+            kind = self._project_tab_kind.get(active)
+            if kind == "metadata":
+                self.app_project.parse_metadata_text(active.text.get("1.0", "end-1c"), source="scripter")
+            else:
+                self.app_project.script_code = active.text.get("1.0", "end-1c")
+
+        app_name = "".join(c if (c.isalnum() or c == "_") else "_" for c in (self.app_project.app_name or "MyZenoApp").strip()) or "MyZenoApp"
+        initial = self._local_dir_var.get() if hasattr(self, "_local_dir_var") else str(Path.home())
+        dest_root = ask_directory(
+            parent=self,
+            title="Select Destination Folder for App Copy",
+            initialdir=initial,
+        )
+        if not dest_root:
+            return
+        app_dir = Path(dest_root) / app_name
+        try:
+            app_dir.mkdir(parents=True, exist_ok=True)
+            (app_dir / f"{app_name}.py").write_text(self.app_project.script_code or "", encoding="utf-8")
+            (app_dir / "metadata.txt").write_text(self.app_project.get_metadata_text(), encoding="utf-8")
+            logo_fn = self.app_project.logo_filename or "logo.bmp"
+            if self.app_project.logo_bytes:
+                (app_dir / logo_fn).write_bytes(self.app_project.logo_bytes)
+            self._refresh_local_tree()
+            self.console.append(f"[scripter] Saved complete app '{app_name}' to {app_dir}", "INFO")
+            messagebox.showinfo("Saved App", f"Saved complete app '{app_name}' to:\n{app_dir}", parent=self)
+        except Exception as e:
+            messagebox.showerror("Save App Failed", str(e), parent=self)
 
     def _open_local_app_folder(self, folder: Path):
         if not folder.is_dir():

@@ -750,7 +750,9 @@ class ZenoIDE(tk.Tk):
             if not messagebox.askyesno("Unsaved Changes", "You have unsaved editor tabs. Exit anyway?"):
                 return
         self.python_scripter_panel.device.disconnect()
+        self.python_scripter_panel.device_terminal_tab.device.disconnect()
         self.console_panel.serial_tab.device.disconnect()
+        self.console_panel.device_terminal_tab.device.disconnect()
         self.destroy()
 
 

@@ -20,7 +20,7 @@ from core.device_manager import MicroPythonDevice, DeviceEntry, DeviceError
 from core.logging_util import get_logger
 from core.native_dialogs import ask_open_file, ask_open_files, ask_save_file, ask_directory
 from ui.editor import EditorPanel
-from ui.console_panel import ScrollingText, list_serial_ports
+from ui.console_panel import ScrollingText, DeviceTerminalTab, list_serial_ports
 from ui.app_deploy_dialog import AppDeployDialog
 from ui.logo_editor_dialog import LogoEditorDialog
 
@@ -148,8 +148,10 @@ class PythonScripterPanel(ttk.Frame):
         self.editor = EditorPanel(right_paned)
         right_paned.add(self.editor, weight=3)
 
-        repl_frame = ttk.Frame(right_paned)
-        right_paned.add(repl_frame, weight=1)
+        self.bottom_nb = ttk.Notebook(right_paned)
+        right_paned.add(self.bottom_nb, weight=1)
+
+        repl_frame = ttk.Frame(self.bottom_nb)
         repl_frame.rowconfigure(1, weight=1)
         repl_frame.columnconfigure(0, weight=1)
 
@@ -172,6 +174,17 @@ class PythonScripterPanel(ttk.Frame):
         self.repl_entry.grid(row=0, column=1, sticky="ew", padx=(0, 4))
         self.repl_entry.bind("<Return>", self._send_repl_line)
         ttk.Button(repl_in, text="Exec", command=self._send_repl_line).grid(row=0, column=2)
+
+        self.device_terminal_tab = DeviceTerminalTab(
+            self.bottom_nb, port_provider=lambda: self.port_var.get()
+        )
+        self.bottom_nb.add(repl_frame, text="MicroPython REPL")
+        self.bottom_nb.add(self.device_terminal_tab, text="Device Terminal")
+        self.bottom_nb.bind("<<NotebookTabChanged>>", self._on_bottom_tab_changed)
+
+    def _on_bottom_tab_changed(self, event=None):
+        if self.bottom_nb.select() == str(self.device_terminal_tab):
+            self.device_terminal_tab.on_activated()
 
     # ── Public helper for UI Studio handoff ───────────────────────────────
     def open_generated_code(self, title: str, code: str):

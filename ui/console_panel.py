@@ -14,6 +14,7 @@ import queue
 import shlex
 import subprocess
 import threading
+import time
 import tkinter as tk
 from tkinter import ttk, messagebox
 
@@ -304,6 +305,46 @@ class SerialMonitorTab(ttk.Frame):
         self.output.append("[serial_monitor] Disconnected", "INFO")
 
 
+class DeviceTerminalTab(SerialMonitorTab):
+    """Device Terminal that connects and launches ZenCMD at '/'."""
+
+    def __init__(self, parent, port_provider=None):
+        super().__init__(parent)
+        self._port_provider = port_provider
+
+    def on_activated(self):
+        """Called when the user opens the Device Terminal tab."""
+        self._refresh_ports()
+        if self._port_provider is not None:
+            preferred = (self._port_provider() or "").strip()
+            if preferred:
+                self.port_var.set(preferred)
+        if not self.device.is_connected():
+            port = self.port_var.get().strip()
+            if port and os.path.exists(port):
+                self._connect()
+
+    def _connect(self):
+        super()._connect()
+        if not self.device.is_connected():
+            return
+        self.output.append("[device_terminal] Starting ZenCMD at '/' ...", "INFO")
+
+        def init_zencmd():
+            try:
+                self.device.send_raw_bytes(b"\x03\x03\r\n")
+                time.sleep(0.15)
+                for cmd in ("import os", 'os.chdir("/")', "import ZenCMD"):
+                    if not self.device.is_connected():
+                        return
+                    self.device.send_repl_line(cmd)
+                    time.sleep(0.12)
+            except Exception as e:
+                self.after(0, lambda err=str(e): self.output.append(f"[device_terminal] Init error: {err}", "ERROR"))
+
+        threading.Thread(target=init_zencmd, daemon=True).start()
+
+
 class FlashFirmwareTab(ttk.Frame):
     """Tab for flashing firmware to connected boards."""
 
@@ -574,9 +615,16 @@ class ConsolePanel(ttk.Frame):
         self.build_tab = BuildOutputTab(self.nb)
         self.terminal_tab = TerminalTab(self.nb, cwd=cwd)
         self.serial_tab = SerialMonitorTab(self.nb)
+        self.device_terminal_tab = DeviceTerminalTab(self.nb, port_provider=lambda: self.serial_tab.port_var.get())
         self.flash_tab = FlashFirmwareTab(self.nb, firmware_manager, layout, serial_tab=self.serial_tab)
 
         self.nb.add(self.build_tab, text="Build Output")
         self.nb.add(self.terminal_tab, text="Terminal")
         self.nb.add(self.serial_tab, text="Serial Monitor")
+        self.nb.add(self.device_terminal_tab, text="Device Terminal")
         self.nb.add(self.flash_tab, text="Flash Firmware")
+        self.nb.bind("<<NotebookTabChanged>>", self._on_tab_changed)
+
+    def _on_tab_changed(self, event=None):
+        if self.nb.select() == str(self.device_terminal_tab):
+            self.device_terminal_tab.on_activated()

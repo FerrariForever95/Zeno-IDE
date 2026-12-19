@@ -67,6 +67,80 @@ def _lit(node: Optional[ast.AST], default=None):
         return default
 
 
+def _eval_num(node: Optional[ast.AST], env: dict, default=None):
+    """Safely evaluate numeric/coordinate expressions using known constants (e.g. PAD_X + 82, gfx.HEIGHT - 38)."""
+    if node is None:
+        return default
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+        return node.value
+    if isinstance(node, ast.Name):
+        return env.get(node.id, default)
+    if isinstance(node, ast.Attribute):
+        if node.attr in ("WIDTH", "HEIGHT"):
+            return env.get(node.attr, default)
+        return env.get(f"{getattr(node.value, 'id', '')}.{node.attr}", default)
+    if isinstance(node, ast.UnaryOp):
+        v = _eval_num(node.operand, env, None)
+        if v is None:
+            return default
+        if isinstance(node.op, ast.USub):
+            return -v
+        if isinstance(node.op, ast.UAdd):
+            return +v
+    if isinstance(node, ast.BinOp):
+        l = _eval_num(node.left, env, None)
+        r = _eval_num(node.right, env, None)
+        if l is None or r is None:
+            return default
+        try:
+            if isinstance(node.op, ast.Add):
+                return l + r
+            if isinstance(node.op, ast.Sub):
+                return l - r
+            if isinstance(node.op, ast.Mult):
+                return l * r
+            if isinstance(node.op, ast.Div):
+                return l / r if r != 0 else default
+            if isinstance(node.op, ast.FloorDiv):
+                return l // r if r != 0 else default
+            if isinstance(node.op, ast.Mod):
+                return l % r if r != 0 else default
+        except Exception:
+            return default
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+        fn = node.func.id
+        vals = [_eval_num(a, env, None) for a in node.args]
+        if any(v is None for v in vals) or not vals:
+            return default
+        if fn == "min":
+            return min(vals)
+        if fn == "max":
+            return max(vals)
+        if fn == "int":
+            return int(vals[0])
+        if fn == "abs":
+            return abs(vals[0])
+    return default
+
+
+def _update_env_from_assign(node: ast.Assign, env: dict):
+    """Record simple scalar/tuple numeric assignments (e.g. PAD_X = 12, sw, sh = gfx.WIDTH, gfx.HEIGHT)."""
+    if len(node.targets) != 1:
+        return
+    tgt = node.targets[0]
+    if isinstance(tgt, ast.Name):
+        v = _eval_num(node.value, env, None)
+        if v is not None:
+            env[tgt.id] = v
+    elif isinstance(tgt, (ast.Tuple, ast.List)) and isinstance(node.value, (ast.Tuple, ast.List)):
+        if len(tgt.elts) == len(node.value.elts):
+            for t_el, v_el in zip(tgt.elts, node.value.elts):
+                if isinstance(t_el, ast.Name):
+                    v = _eval_num(v_el, env, None)
+                    if v is not None:
+                        env[t_el.id] = v
+
+
 def parse_graphics_script(code: str) -> Optional[dict]:
     """
     Parse a Graphics.py MicroPython script into screen + widget dicts
@@ -100,18 +174,22 @@ def parse_graphics_script(code: str) -> Optional[dict]:
         "UIChart": "Chart",
     }
 
+    base_env: dict = {"WIDTH": 480, "HEIGHT": 320}
     for node in tree.body:
-        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
-            tname = node.targets[0].id
-            val = _lit(node.value)
-            if tname == "APP_NAME" and isinstance(val, str):
-                app_name = val
-            elif tname == "APP_AUTHOR" and isinstance(val, str):
-                app_author = val
-            elif tname == "APP_VERSION" and isinstance(val, str):
-                app_version = val
+        if isinstance(node, ast.Assign):
+            _update_env_from_assign(node, base_env)
+            if len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                tname = node.targets[0].id
+                val = _lit(node.value)
+                if tname == "APP_NAME" and isinstance(val, str):
+                    app_name = val
+                elif tname == "APP_AUTHOR" and isinstance(val, str):
+                    app_author = val
+                elif tname == "APP_VERSION" and isinstance(val, str):
+                    app_version = val
 
-    def extract_screen_from_stmts(stmts: list[ast.stmt], default_name: str) -> Optional[dict]:
+    def extract_screen_from_stmts(stmts: list[ast.stmt], default_name: str, env: Optional[dict] = None) -> Optional[dict]:
+        local_env = dict(env or base_env)
         scr_meta = {
             "name": default_name,
             "title": default_name,
@@ -126,7 +204,15 @@ def parse_graphics_script(code: str) -> Optional[dict]:
         }
         found_window = False
 
-        for st in stmts:
+        def iter_stmts(block: list[ast.stmt]):
+            for s in block:
+                yield s
+                if isinstance(s, ast.Try):
+                    yield from iter_stmts(s.body)
+                elif isinstance(s, (ast.If, ast.With)):
+                    yield from iter_stmts(s.body)
+
+        for st in iter_stmts(stmts):
             # gfx.set_mode("light", ...)
             if isinstance(st, ast.Expr) and isinstance(st.value, ast.Call):
                 call = st.value
@@ -139,8 +225,12 @@ def parse_graphics_script(code: str) -> Optional[dict]:
                     rot = _lit(call.args[0])
                     if rot in (0, 2):
                         scr_meta["orientation"] = "Portrait (320x480)"
+                        local_env["WIDTH"], local_env["HEIGHT"] = 320, 480
 
-            if not isinstance(st, ast.Assign) or not isinstance(st.value, ast.Call):
+            if not isinstance(st, ast.Assign):
+                continue
+            _update_env_from_assign(st, local_env)
+            if not isinstance(st.value, ast.Call):
                 continue
             call = st.value
             cls_name = call.func.attr if isinstance(call.func, ast.Attribute) else getattr(call.func, "id", "")
@@ -194,8 +284,8 @@ def parse_graphics_script(code: str) -> Optional[dict]:
 
             vname = st.targets[0].id if (len(st.targets) == 1 and isinstance(st.targets[0], ast.Name)) else f"{wtype.lower()}_1"
             args = call.args
-            x = int(_lit(args[1], 20) or 20) if len(args) > 1 else 20
-            y = int(_lit(args[2], 50) or 50) if len(args) > 2 else 50
+            x = int(_eval_num(args[1], local_env, 20) if len(args) > 1 else 20)
+            y = int(_eval_num(args[2], local_env, 50) if len(args) > 2 else 50)
             w = 120
             h = 30
             label = ""
@@ -219,8 +309,8 @@ def parse_graphics_script(code: str) -> Optional[dict]:
                 if "size" in kw:
                     extra["size"] = int(_lit(kw["size"], 22) or 22)
             else:
-                w = int(_lit(args[3], 120) or 120) if len(args) > 3 else 120
-                h = int(_lit(args[4], 30) or 30) if len(args) > 4 else 30
+                w = int(_eval_num(args[3], local_env, 120) if len(args) > 3 else 120)
+                h = int(_eval_num(args[4], local_env, 30) if len(args) > 4 else 30)
                 if wtype == "Button":
                     txt = _lit(args[5], "Button") if len(args) > 5 else _lit(kw.get("text"), "Button")
                     label = str(txt)
@@ -305,7 +395,22 @@ def parse_graphics_script(code: str) -> Optional[dict]:
                 screens.append(parsed)
 
     if not screens:
-        top_parsed = extract_screen_from_stmts(tree.body, "Screen1")
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name == "main":
+                parsed = extract_screen_from_stmts(node.body, app_name or "Screen1")
+                if parsed:
+                    screens.append(parsed)
+                    break
+
+    if not screens:
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef):
+                parsed = extract_screen_from_stmts(node.body, node.name or "Screen1")
+                if parsed:
+                    screens.append(parsed)
+
+    if not screens:
+        top_parsed = extract_screen_from_stmts(tree.body, app_name or "Screen1")
         if top_parsed:
             screens.append(top_parsed)
 

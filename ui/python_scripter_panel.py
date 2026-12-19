@@ -22,10 +22,11 @@ from core.app_project import ZenoAppProject
 from core.device_manager import MicroPythonDevice, DeviceEntry, DeviceError
 from core.logging_util import get_logger
 from core.native_dialogs import ask_open_file, ask_open_files, ask_save_file, ask_directory
-from core.paths import get_repo_path
+from core.paths import IDE_THEMES, get_ide_theme, get_repo_path
 from ui.editor import EditorPanel
 from ui.console_panel import ScrollingText, DeviceTerminalTab, list_serial_ports
 from ui.app_deploy_dialog import AppDeployDialog
+from ui.image_viewer_dialog import ImageViewerDialog, is_image_filename
 from ui.logo_editor_dialog import LogoEditorDialog
 from ui.simulator_window import ZenoSimulatorWindow
 
@@ -191,6 +192,8 @@ class PythonScripterPanel(ttk.Frame):
         self._local_tree_paths: dict[str, Path] = {}
         self.local_tree.bind("<Double-1>", self._on_local_double_click)
         self.local_tree.bind("<Button-3>", self._on_local_right_click)
+        self.local_tree.bind("<Motion>", lambda e: self._on_tree_hover(e, is_device=False))
+        self.local_tree.bind("<Leave>", lambda _e: self._hide_hover_preview())
         self._refresh_local_tree()
 
         # Bottom: Zeno OS Device
@@ -222,6 +225,8 @@ class PythonScripterPanel(ttk.Frame):
         vsb = ttk.Scrollbar(left, orient="vertical", command=self.device_tree.yview)
         vsb.grid(row=2, column=1, sticky="ns", pady=(0, 6))
         self.device_tree.configure(yscrollcommand=vsb.set)
+        self.device_tree.bind("<Motion>", lambda e: self._on_tree_hover(e, is_device=True))
+        self.device_tree.bind("<Leave>", lambda _e: self._hide_hover_preview())
 
         self.device_tree.bind("<Double-1>", self._on_device_double_click)
         self.device_tree.bind("<Button-3>", self._on_device_right_click)
@@ -670,6 +675,8 @@ class PythonScripterPanel(ttk.Frame):
         if p.is_dir():
             self._local_dir_var.set(str(p))
             self._refresh_local_tree()
+        elif is_image_filename(p.name):
+            self._open_local_image(p)
         else:
             self.editor.open_file(p)
 
@@ -922,13 +929,140 @@ class PythonScripterPanel(ttk.Frame):
     def _open_local_file(self):
         path = ask_open_file(
             parent=self,
-            title="Open Python Script",
-            filetypes=[("Python files", "*.py"), ("All files", "*.*")],
+            title="Open File",
+            filetypes=[
+                ("Python & Images", "*.py *.png *.jpg *.jpeg *.bmp *.gif"),
+                ("Python files", "*.py"),
+                ("Images", "*.png *.jpg *.jpeg *.bmp *.gif"),
+                ("All files", "*.*"),
+            ],
         )
         if path:
-            self.editor.open_file(Path(path))
+            p = Path(path)
+            if is_image_filename(p.name):
+                self._open_local_image(p)
+            else:
+                self.editor.open_file(p)
+
+    def _apply_viewer_logo(self, bmp_bytes: bytes, filename: str):
+        self.app_project.logo_bytes = bmp_bytes
+        self.app_project.logo_filename = filename or "logo.bmp"
+        self.app_project.notify("scripter")
+        self._refresh_app_project_view()
+
+    def _open_local_image(self, path: Path):
+        try:
+            data = path.read_bytes()
+        except Exception as e:
+            messagebox.showerror("Open Image", f"Could not read '{path}':\n{e}", parent=self)
+            return
+        cache = getattr(self, "_image_cache", None)
+        if cache is None:
+            self._image_cache = {}
+        self._image_cache[str(path)] = data
+        ImageViewerDialog(
+            self,
+            image_bytes=data,
+            filename=path.name,
+            source_label=str(path),
+            on_use_as_logo=self._apply_viewer_logo,
+        )
+
+    def _on_tree_hover(self, event, is_device: bool):
+        tree = self.device_tree if is_device else self.local_tree
+        iid = tree.identify_row(event.y)
+        if not iid:
+            self._hide_hover_preview()
+            return
+        if is_device:
+            entry = self._tree_entries.get(iid)
+            if not entry or entry.is_dir or not is_image_filename(entry.name):
+                self._hide_hover_preview()
+                return
+            key = f"dev:{entry.path}"
+            raw = getattr(self, "_image_cache", {}).get(entry.path)
+            label = entry.name
+        else:
+            p = self._local_tree_paths.get(iid)
+            if not p or p.is_dir() or not is_image_filename(p.name):
+                self._hide_hover_preview()
+                return
+            key = f"loc:{p}"
+            cache = getattr(self, "_image_cache", None)
+            if cache is None:
+                self._image_cache = {}
+                cache = self._image_cache
+            raw = cache.get(str(p))
+            if raw is None:
+                try:
+                    if p.stat().st_size <= 2 * 1024 * 1024:
+                        raw = p.read_bytes()
+                        cache[str(p)] = raw
+                except Exception:
+                    raw = None
+            label = p.name
+
+        if getattr(self, "_hover_key", None) == key and getattr(self, "_hover_tip", None):
+            try:
+                self._hover_tip.geometry(f"+{event.x_root + 16}+{event.y_root + 12}")
+            except Exception:
+                pass
+            return
+
+        self._hide_hover_preview()
+        self._hover_key = key
+        t = IDE_THEMES[get_ide_theme()]
+        tip = tk.Toplevel(self)
+        tip.overrideredirect(True)
+        tip.configure(bg=t["border"], padx=1, pady=1)
+        inner = tk.Frame(tip, bg=t["panel"], padx=6, pady=6)
+        inner.pack()
+        if raw:
+            try:
+                import io
+                from PIL import Image, ImageTk
+                img = Image.open(io.BytesIO(raw))
+                img.thumbnail((56, 56), Image.NEAREST if max(img.size) <= 64 else Image.LANCZOS)
+                self._hover_tk = ImageTk.PhotoImage(img)
+                tk.Label(inner, image=self._hover_tk, bg=t["panel"]).pack()
+            except Exception:
+                pass
+        tk.Label(inner, text=label, bg=t["panel"], fg=t["fg"], font=("Segoe UI", 8)).pack(pady=(2, 0))
+        tip.geometry(f"+{event.x_root + 16}+{event.y_root + 12}")
+        self._hover_tip = tip
+
+    def _hide_hover_preview(self):
+        self._hover_key = None
+        tip = getattr(self, "_hover_tip", None)
+        if tip is not None:
+            try:
+                tip.destroy()
+            except Exception:
+                pass
+            self._hover_tip = None
 
     def _open_device_file(self, remote_path: str):
+        if is_image_filename(remote_path):
+            def fetch_img():
+                return self.device.read_file(remote_path)
+
+            def show_img(data: bytes):
+                if not hasattr(self, "_image_cache"):
+                    self._image_cache = {}
+                self._image_cache[remote_path] = data
+                name = remote_path.rsplit("/", 1)[-1] or remote_path
+                ImageViewerDialog(
+                    self,
+                    image_bytes=data,
+                    filename=name,
+                    source_label=remote_path,
+                    on_use_as_logo=self._apply_viewer_logo,
+                )
+                self.console.append(f"[scripter] Opened image {remote_path} from device", "INFO")
+
+            self._run_device_task(f"View {remote_path}", fetch_img, on_success=show_img)
+            return
+
         # Reuse existing tab if this device file is already open
         for tab, rpath in list(self._remote_by_tab.items()):
             if rpath == remote_path and tab in self.editor._tabs:

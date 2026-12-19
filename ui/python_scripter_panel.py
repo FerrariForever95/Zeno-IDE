@@ -76,7 +76,8 @@ class PythonScripterPanel(ttk.Frame):
         ttk.Label(row1, text="Port:").pack(side="left")
         self.port_var = tk.StringVar(value=list_serial_ports()[0])
         self.port_combo = ttk.Combobox(
-            row1, textvariable=self.port_var, values=list_serial_ports(), width=15
+            row1, textvariable=self.port_var, values=list_serial_ports(), width=15,
+            postcommand=self._refresh_ports,
         )
         self.port_combo.pack(side="left", padx=4)
         ttk.Button(row1, text="⟳", width=3, command=self._refresh_ports).pack(side="left", padx=(0, 6))

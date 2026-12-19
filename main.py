@@ -598,8 +598,12 @@ class ZenoIDE(tk.Tk):
             btn.configure(style="Accent.TButton" if k == key else "TButton")
         if key == "blocks":
             self.blocks_editor_panel.sync_widgets(self.ui_studio_panel.widgets)
-        elif key == "osbuilder" and not self._osbuilder_sash_done:
-            self.after(50, self._set_default_sashes)
+        elif key == "scripter":
+            self.python_scripter_panel._refresh_ports()
+        elif key == "osbuilder":
+            self.console_panel.refresh_ports()
+            if not self._osbuilder_sash_done:
+                self.after(50, self._set_default_sashes)
 
     def _set_default_sashes(self):
         try:

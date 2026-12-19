@@ -164,7 +164,7 @@ class SerialMonitorTab(ttk.Frame):
         top.grid(row=0, column=0, sticky="ew", padx=4, pady=4)
         ttk.Label(top, text="Port:").pack(side="left")
         self.port_var = tk.StringVar(value=list_serial_ports()[0])
-        self.port_combo = ttk.Combobox(top, textvariable=self.port_var, values=list_serial_ports(), width=16)
+        self.port_combo = ttk.Combobox(top, textvariable=self.port_var, values=list_serial_ports(), width=16, postcommand=self._refresh_ports)
         self.port_combo.pack(side="left", padx=4)
         ttk.Button(top, text="⟳", width=3, command=self._refresh_ports).pack(side="left", padx=(0, 6))
         ttk.Label(top, text="Baud:").pack(side="left")
@@ -492,7 +492,7 @@ class FlashFirmwareTab(ttk.Frame):
         port_row = ttk.Frame(conn_frame)
         port_row.grid(row=0, column=1, sticky="ew", padx=(0, 8), pady=4)
         port_row.columnconfigure(0, weight=1)
-        self.port_combo = ttk.Combobox(port_row, textvariable=self.port_var, values=list_serial_ports(), width=16)
+        self.port_combo = ttk.Combobox(port_row, textvariable=self.port_var, values=list_serial_ports(), width=16, postcommand=self._refresh_ports)
         self.port_combo.grid(row=0, column=0, sticky="ew")
         ttk.Button(port_row, text="⟳", width=3, command=self._refresh_ports).grid(row=0, column=1, padx=(4, 0))
 
@@ -714,8 +714,18 @@ class ConsolePanel(ttk.Frame):
         self.nb.add(self.flash_tab, text="Flash Firmware")
         self.nb.bind("<<NotebookTabChanged>>", self._on_tab_changed)
 
+    def refresh_ports(self):
+        self.serial_tab._refresh_ports()
+        self.flash_tab._refresh_ports()
+
     def _on_tab_changed(self, event=None):
-        if self.nb.select() == str(self.device_terminal_tab):
+        sel = self.nb.select()
+        if sel == str(self.serial_tab):
+            self.serial_tab._refresh_ports()
+        elif sel == str(self.flash_tab):
+            self.flash_tab._refresh_ports()
+        if sel == str(self.device_terminal_tab):
+            self.serial_tab._refresh_ports()
             self.device_terminal_tab.on_activated()
         else:
             self.device_terminal_tab.on_deactivated()

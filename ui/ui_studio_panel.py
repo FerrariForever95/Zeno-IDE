@@ -384,8 +384,8 @@ class UIStudioPanel(ttk.Frame):
         info_box.columnconfigure(1, weight=1)
 
         self._proj_logo_canvas = tk.Canvas(
-            info_box, width=54, height=54, bg="#111723",
-            highlightthickness=1, highlightbackground="#263147",
+            info_box, width=54, height=54, bg="#18181b",
+            highlightthickness=1, highlightbackground="#2f2f37",
         )
         self._proj_logo_canvas.grid(row=0, column=0, rowspan=3, padx=(0, 8), pady=(0, 4))
         self._proj_logo_canvas.bind("<Double-1>", lambda *_: self._open_logo_editor())

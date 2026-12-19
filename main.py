@@ -153,12 +153,12 @@ class ZenoIDE(tk.Tk):
         style.configure("TLabel", background=t["panel"], foreground=t["fg"])
         style.configure("Muted.TLabel", background=t["panel"], foreground=t["muted"])
         style.configure("TButton", background=t["panel"], foreground=t["fg"],
-                        borderwidth=0, relief="flat", padding=(6, 3))
+                        borderwidth=0, relief="flat", padding=(8, 4))
         style.map("TButton",
                   background=[("active", t["panel"]), ("pressed", t["panel"])],
-                  foreground=[("active", "#ffffff"), ("pressed", "#ffffff"), ("disabled", t["muted"])])
+                  foreground=[("active", t["fg"]), ("pressed", t["fg"]), ("disabled", t["muted"])])
         style.configure("Accent.TButton", background=t["panel"], foreground="#ffffff",
-                        borderwidth=0, relief="flat", padding=(8, 3))
+                        borderwidth=0, relief="flat", padding=(10, 4))
         style.map("Accent.TButton",
                   background=[("active", t["panel"]), ("pressed", t["panel"])],
                   foreground=[("active", "#ffffff"), ("pressed", "#ffffff"), ("disabled", t["muted"])])
@@ -167,12 +167,22 @@ class ZenoIDE(tk.Tk):
         style.map("TCheckbutton", background=[("active", t["panel"])])
         style.configure("TRadiobutton", background=t["panel"], foreground=t["fg"])
         style.map("TRadiobutton", background=[("active", t["panel"])])
-        style.configure("TEntry", fieldbackground=t["panel"], foreground=t["fg"],
-                        insertcolor=t["cursor"], borderwidth=1, padding=3)
-        style.configure("TCombobox", fieldbackground=t["panel"], background=t["surface"],
-                        foreground=t["fg"], arrowcolor=t["fg"], padding=3)
-        style.map("TCombobox", fieldbackground=[("readonly", t["panel"])],
-                  selectbackground=[("readonly", t["accent"])])
+        style.configure("TEntry", fieldbackground=t["editor_bg"], foreground=t["fg"],
+                        insertcolor=t["cursor"], bordercolor=t["border"],
+                        lightcolor=t["border"], darkcolor=t["border"],
+                        borderwidth=1, padding=4)
+        style.map("TEntry",
+                  bordercolor=[("focus", t["accent"])],
+                  lightcolor=[("focus", t["accent"])],
+                  darkcolor=[("focus", t["accent"])])
+        style.configure("TCombobox", fieldbackground=t["editor_bg"], background=t["surface"],
+                        foreground=t["fg"], arrowcolor=t["muted"], bordercolor=t["border"],
+                        lightcolor=t["border"], darkcolor=t["border"], padding=4)
+        style.map("TCombobox",
+                  fieldbackground=[("readonly", t["editor_bg"])],
+                  bordercolor=[("focus", t["accent"])],
+                  arrowcolor=[("active", t["fg"])],
+                  selectbackground=[("readonly", t["select_bg"])])
         style.configure("TNotebook", background=t["bg"], borderwidth=0, tabmargins=(2, 2, 0, 0))
         style.configure("TNotebook.Tab", background=t["surface"], foreground=t["muted"],
                         padding=(12, 6), borderwidth=0)
@@ -180,14 +190,16 @@ class ZenoIDE(tk.Tk):
                   background=[("selected", t["panel"]), ("active", t["surface_hover"])],
                   foreground=[("selected", t["fg"]), ("active", t["fg"])])
         style.configure("Treeview", background=t["editor_bg"], foreground=t["editor_fg"],
-                        fieldbackground=t["editor_bg"], borderwidth=0, rowheight=23)
+                        fieldbackground=t["editor_bg"], borderwidth=0, rowheight=24)
         style.map("Treeview", background=[("selected", t["select_bg"])],
                   foreground=[("selected", t["select_fg"])])
-        style.configure("Treeview.Heading", background=t["surface"], foreground=t["fg"], relief="flat")
+        style.configure("Treeview.Heading", background=t["surface"], foreground=t["muted"],
+                        relief="flat", borderwidth=0, font=("Segoe UI", 8, "bold"))
         style.configure("TSeparator", background=t["border"])
         style.configure("TPanedwindow", background=t["border"])
-        style.configure("TScrollbar", background=t["surface"], troughcolor=t["bg"],
+        style.configure("TScrollbar", background=t["surface"], troughcolor=t["editor_bg"],
                         borderwidth=0, arrowcolor=t["muted"])
+        style.map("TScrollbar", background=[("active", t["surface_hover"])])
         style.configure("TLabelFrame", background=t["panel"], foreground=t["fg"], bordercolor=t["border"])
         style.configure("TLabelFrame.Label", background=t["panel"], foreground=t["muted"])
 
@@ -223,8 +235,8 @@ class ZenoIDE(tk.Tk):
         if btn_el not in style.element_names():
             imgs = [
                 make_pill(t["surface"], t["border"]),
-                make_pill(t["accent"], t["accent"]),
-                make_pill(t["accent_hover"], t["accent_hover"]),
+                make_pill(t["surface_hover"], t.get("border_hover", t["border"])),
+                make_pill(t["border"], t["accent"]),
                 make_pill(t["bg"], t["border"]),
             ]
             self._rounded_btn_imgs[btn_el] = imgs
@@ -299,11 +311,16 @@ class ZenoIDE(tk.Tk):
         if widget in (self.ui_studio_panel.canvas,):
             return
         for child in widget.winfo_children():
-            if isinstance(child, tk.Text):
+            if isinstance(child, tk.Menu):
+                child.configure(bg=t["panel"], fg=t["fg"],
+                                activebackground=t["accent"], activeforeground="#ffffff")
+            elif isinstance(child, tk.Text):
                 child.configure(bg=t["console_bg"], fg=t["console_fg"], insertbackground=t["cursor"])
             elif isinstance(child, tk.Listbox):
                 child.configure(bg=t["editor_bg"], fg=t["editor_fg"],
                                 selectbackground=t["select_bg"], selectforeground=t["select_fg"])
+            elif isinstance(child, tk.Canvas) and int(child.cget("width") or 0) <= 64:
+                child.configure(bg=t["editor_bg"], highlightbackground=t["border"])
             self._recolor_tk_widgets(child, t)
 
     def _prompt_for_repo(self):
@@ -599,16 +616,26 @@ class ZenoIDE(tk.Tk):
         return self.editor_panel
 
     def _save_active(self, save_as: bool = False):
-        if self._active_level == "scripter":
+        if self._active_level in ("studio", "blocks"):
+            self.ui_studio_panel._save_zui()
+        elif self._active_level == "scripter":
             self.python_scripter_panel.save_active(save_as=save_as)
         else:
             self.editor_panel.save_active(save_as=save_as)
+
+    def _new_active(self):
+        if self._active_level == "studio":
+            self.ui_studio_panel._new_screen()
+        elif self._active_level == "scripter":
+            self.python_scripter_panel._new_script()
+        else:
+            self._active_editor().new_file()
 
     def _bind_shortcuts(self):
         self.bind("<Control-s>", lambda e: self._save_active(save_as=False))
         self.bind("<Control-S>", lambda e: self._save_active(save_as=True))
         self.bind("<Control-f>", lambda e: self._active_editor().open_find_replace())
-        self.bind("<Control-n>", lambda e: self._active_editor().new_file())
+        self.bind("<Control-n>", lambda e: self._new_active())
         self.bind("<F5>", lambda e: self._run_f5())
 
         # Quick level switching: Ctrl+1/2/3/4 and Alt+1/2/3/4
@@ -634,7 +661,9 @@ class ZenoIDE(tk.Tk):
             self._toggle_right_btn.configure(text="Tools Panel ▸")
 
     def _run_f5(self):
-        if self._active_level == "scripter":
+        if self._active_level in ("studio", "blocks"):
+            self.ui_studio_panel._send_to_editor()
+        elif self._active_level == "scripter":
             self.python_scripter_panel._run_active_on_device()
         else:
             self._run_build(clean=False)

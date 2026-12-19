@@ -136,8 +136,8 @@ class PythonScripterPanel(ttk.Frame):
         app_info.columnconfigure(1, weight=1)
 
         self._app_logo_canvas = tk.Canvas(
-            app_info, width=54, height=54, bg="#111723",
-            highlightthickness=1, highlightbackground="#263147",
+            app_info, width=54, height=54, bg="#18181b",
+            highlightthickness=1, highlightbackground="#2f2f37",
         )
         self._app_logo_canvas.grid(row=0, column=0, rowspan=2, padx=(0, 8))
         self._app_logo_canvas.bind("<Double-1>", lambda *_: self._open_logo_editor())

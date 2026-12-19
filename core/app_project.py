@@ -44,6 +44,21 @@ def _eval_color_node(node: Optional[ast.AST], env: Optional[dict] = None) -> str
                 return f"#{max(0, min(255, r)):02x}{max(0, min(255, g)):02x}{max(0, min(255, b)):02x}"
             except Exception:
                 return ""
+        if attr == "theme" and node.args:
+            tkey = _lit(node.args[0], "")
+            theme_cols = {
+                "bg": "#000000",
+                "surface": "#1c1c1e",
+                "surface_alt": "#2c2c2e",
+                "border": "#464648",
+                "text": "#ffffff",
+                "text_muted": "#96969b",
+                "accent": "#0a84ff",
+                "success": "#30d158",
+                "danger": "#ff453a",
+                "warning": "#ff9f0a",
+            }
+            return theme_cols.get(str(tkey), "")
     if isinstance(node, ast.Attribute):
         named = {
             "BLACK": "#000000",
@@ -300,7 +315,7 @@ def parse_graphics_script(code: str) -> Optional[dict]:
             if isinstance(st, ast.AugAssign):
                 _update_env_from_augassign(st, local_env)
                 continue
-            # gfx.set_mode("light", ...)
+            # gfx.set_mode("light", ...) or widget.destroy() / widget.hide()
             if isinstance(st, ast.Expr) and isinstance(st.value, ast.Call):
                 call = st.value
                 attr = call.func.attr if isinstance(call.func, ast.Attribute) else ""
@@ -313,6 +328,9 @@ def parse_graphics_script(code: str) -> Optional[dict]:
                     if rot in (0, 2):
                         scr_meta["orientation"] = "Portrait (320x480)"
                         local_env["WIDTH"], local_env["HEIGHT"] = 320, 480
+                elif attr in ("destroy", "hide") and isinstance(call.func.value, ast.Name):
+                    target_name = call.func.value.id
+                    scr_meta["widgets"] = [w for w in scr_meta["widgets"] if w.get("name") != target_name]
 
             if not isinstance(st, ast.Assign):
                 continue

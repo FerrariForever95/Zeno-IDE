@@ -346,7 +346,7 @@ class PythonScripterPanel(ttk.Frame):
         if hasattr(self, "_app_logo_canvas") and p.logo_bytes:
             try:
                 from PIL import Image, ImageTk
-                img = Image.open(io.BytesIO(p.logo_bytes)).resize((50, 50), Image.NEAREST)
+                img = Image.open(io.BytesIO(p.logo_bytes)).convert("RGBA").resize((50, 50), Image.NEAREST)
                 self._app_logo_tk = ImageTk.PhotoImage(img)
                 self._app_logo_canvas.delete("all")
                 self._app_logo_canvas.create_image(2, 2, anchor="nw", image=self._app_logo_tk)
@@ -540,9 +540,10 @@ class PythonScripterPanel(ttk.Frame):
         def fetch():
             entries = self.device.walk_files(remote_dir)
             by_name = {e.name: e for e in entries if not e.is_dir}
+            by_lower = {e.name.lower(): e for e in entries if not e.is_dir}
             meta_txt = ""
-            if "metadata.txt" in by_name:
-                meta_txt = self.device.read_file(by_name["metadata.txt"].path).decode("utf-8", errors="replace")
+            if "metadata.txt" in by_lower:
+                meta_txt = self.device.read_file(by_lower["metadata.txt"].path).decode("utf-8", errors="replace")
 
             logo_name = "logo.bmp"
             for line in meta_txt.splitlines():
@@ -550,10 +551,16 @@ class PythonScripterPanel(ttk.Frame):
                     logo_name = Path(line.split("=", 1)[1].strip()).name or "logo.bmp"
             logo_bytes = None
             for cand in (logo_name, "logo.bmp", "logo.png", "logo.jpg", "logo.jpeg"):
-                if cand in by_name:
-                    logo_bytes = self.device.read_file(by_name[cand].path)
-                    logo_name = cand
+                ent = by_name.get(cand) or by_lower.get(cand.lower())
+                if ent is not None:
+                    logo_bytes = self.device.read_file(ent.path)
+                    logo_name = ent.name
                     break
+            if logo_bytes is None:
+                img_ent = next((e for e in entries if not e.is_dir and is_image_filename(e.name)), None)
+                if img_ent is not None:
+                    logo_bytes = self.device.read_file(img_ent.path)
+                    logo_name = img_ent.name
 
             app_name = folder_name
             for line in meta_txt.splitlines():
@@ -584,13 +591,13 @@ class PythonScripterPanel(ttk.Frame):
         def show(res: dict):
             self.app_project.app_name = res["folder_name"]
             self.app_project.logo_filename = res["logo_name"]
-            if res["meta_txt"]:
-                self.app_project.parse_metadata_text(res["meta_txt"], source="scripter")
             if res["logo_bytes"]:
                 self.app_project.logo_bytes = res["logo_bytes"]
             else:
                 from core.app_builder import generate_default_logo_bmp
                 self.app_project.logo_bytes = generate_default_logo_bmp(self.app_project.app_name)
+            if res["meta_txt"]:
+                self.app_project.parse_metadata_text(res["meta_txt"], source="scripter")
             self.app_project.script_code = res["py_text"]
 
             existing_tab = None

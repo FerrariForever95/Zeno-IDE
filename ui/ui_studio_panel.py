@@ -1136,7 +1136,7 @@ class UIStudioPanel(ttk.Frame):
         if hasattr(self, "_proj_logo_canvas") and self.logo_bmp_bytes:
             try:
                 from PIL import Image, ImageTk
-                img = Image.open(io.BytesIO(self.logo_bmp_bytes)).resize((50, 50), Image.NEAREST)
+                img = Image.open(io.BytesIO(self.logo_bmp_bytes)).convert("RGBA").resize((50, 50), Image.NEAREST)
                 self._proj_logo_tk = ImageTk.PhotoImage(img)
                 self._proj_logo_canvas.delete("all")
                 self._proj_logo_canvas.create_image(2, 2, anchor="nw", image=self._proj_logo_tk)

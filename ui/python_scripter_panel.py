@@ -160,6 +160,7 @@ class PythonScripterPanel(ttk.Frame):
         files_paned = ttk.Panedwindow(left_nb, orient="vertical")
         left_nb.add(app_tab, text="App Project")
         left_nb.add(files_paned, text="Files")
+        left_nb.select(files_paned)
 
         # Top: This Computer
         comp_box = ttk.Frame(files_paned)

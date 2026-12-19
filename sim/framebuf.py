@@ -48,7 +48,7 @@ class FrameBuffer:
         img = Image.new("1", (self.width, self.height), 0)
         draw = ImageDraw.Draw(img)
         # Render each char into an 8x8 box cleanly
-        draw.text((x, y - 1), s, fill=1, font=_FONT)
+        draw.text((x, y - 2), s, fill=1, font=_FONT)
         px = img.load()
         for py in range(self.height):
             for pxx in range(self.width):

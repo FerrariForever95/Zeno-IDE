@@ -413,11 +413,13 @@ def text(x: int, y: int, s: str, fg: int, bg=None, font: int = FONT_SANS16, scal
     x, y = int(x), int(y)
     s = str(s)
     f = _get_font(font, scale)
-    tw, th = text_size(s, font, scale)
+    bbox = _draw.textbbox((0, 0), s, font=f)
+    tw = max(0, bbox[2] - bbox[0])
+    th = max(0, bbox[3] - bbox[1])
     with _lock:
         if bg is not None:
             _draw.rectangle([x, y, x + tw, y + th], fill=_rgb(bg))
-        _draw.text((x, y), s, fill=_rgb(fg), font=f)
+        _draw.text((x - bbox[0], y - bbox[1]), s, fill=_rgb(fg), font=f)
         _flush()
     return x + tw
 

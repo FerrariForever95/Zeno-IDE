@@ -493,20 +493,51 @@ class PythonScripterPanel(ttk.Frame):
         if self.on_busy:
             self.on_busy(True, f"{label}...")
 
+        # Modal progress popup blocking conflicting actions until operation finishes
+        popup = tk.Toplevel(self)
+        popup.title("Device Operation")
+        popup.resizable(False, False)
+        popup.transient(self.winfo_toplevel())
+        popup.protocol("WM_DELETE_WINDOW", lambda: None)
+
+        pf = ttk.Frame(popup, padding=(18, 14))
+        pf.pack(fill="both", expand=True)
+        ttk.Label(pf, text=f"{label}...", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(0, 8))
+        pbar = ttk.Progressbar(pf, mode="indeterminate", length=300)
+        pbar.pack(fill="x", pady=(0, 6))
+        pbar.start(12)
+        ttk.Label(pf, text="Please wait for the device to respond.", style="Muted.TLabel").pack(anchor="w")
+
+        popup.update_idletasks()
+        root = self.winfo_toplevel()
+        px = root.winfo_rootx() + max(0, (root.winfo_width() - popup.winfo_reqwidth()) // 2)
+        py = root.winfo_rooty() + max(0, (root.winfo_height() - popup.winfo_reqheight()) // 2)
+        popup.geometry(f"+{px}+{py}")
+        popup.grab_set()
+
+        def finish_ui():
+            self._busy = False
+            try:
+                pbar.stop()
+                popup.grab_release()
+                popup.destroy()
+            except tk.TclError:
+                pass
+            if hasattr(self, "bottom_nb"):
+                try:
+                    self.bottom_nb.tab(1, state="normal")
+                except tk.TclError:
+                    pass
+            if self.on_busy:
+                self.on_busy(False, "")
+            if self.device.is_connected():
+                self.status_lbl.configure(text=f"● Connected: {self.device.port}", foreground="#4ec9b0")
+
         def worker():
             try:
                 res = fn()
                 def done():
-                    self._busy = False
-                    if hasattr(self, "bottom_nb"):
-                        try:
-                            self.bottom_nb.tab(1, state="normal")
-                        except tk.TclError:
-                            pass
-                    if self.on_busy:
-                        self.on_busy(False, "")
-                    if self.device.is_connected():
-                        self.status_lbl.configure(text=f"● Connected: {self.device.port}", foreground="#4ec9b0")
+                    finish_ui()
                     if on_success:
                         on_success(res)
                 self._ui_queue.put(done)
@@ -514,16 +545,7 @@ class PythonScripterPanel(ttk.Frame):
                 err = str(e)
                 log.error(f"Device task '{label}' failed: {err}")
                 def fail():
-                    self._busy = False
-                    if hasattr(self, "bottom_nb"):
-                        try:
-                            self.bottom_nb.tab(1, state="normal")
-                        except tk.TclError:
-                            pass
-                    if self.on_busy:
-                        self.on_busy(False, "")
-                    if self.device.is_connected():
-                        self.status_lbl.configure(text=f"● Connected: {self.device.port}", foreground="#4ec9b0")
+                    finish_ui()
                     self.console.append(f"[{label}] {err}", "ERROR")
                     messagebox.showerror(label, err)
                 self._ui_queue.put(fail)

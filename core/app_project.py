@@ -23,16 +23,24 @@ from core.app_builder import (
 )
 
 
-def _eval_color_node(node: ast.AST) -> str:
-    """Best-effort convert a Graphics color AST node (gfx.color565(r,g,b) or constant) to '#rrggbb'."""
+def _eval_color_node(node: Optional[ast.AST], env: Optional[dict] = None) -> str:
+    """Best-effort convert a Graphics color AST node (gfx.color565(r,g,b), variable, or constant) to '#rrggbb'."""
+    if node is None:
+        return ""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith("#"):
+        return node.value
+    if isinstance(node, ast.Name):
+        if env and f"__col_{node.id}" in env:
+            return env[f"__col_{node.id}"]
+        return ""
     if isinstance(node, ast.Call):
         func = node.func
         attr = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
         if attr == "color565" and len(node.args) >= 3:
             try:
-                r = int(ast.literal_eval(node.args[0]))
-                g = int(ast.literal_eval(node.args[1]))
-                b = int(ast.literal_eval(node.args[2]))
+                r = int(_eval_num(node.args[0], env or {}, ast.literal_eval(node.args[0]) if isinstance(node.args[0], ast.Constant) else 0))
+                g = int(_eval_num(node.args[1], env or {}, ast.literal_eval(node.args[1]) if isinstance(node.args[1], ast.Constant) else 0))
+                b = int(_eval_num(node.args[2], env or {}, ast.literal_eval(node.args[2]) if isinstance(node.args[2], ast.Constant) else 0))
                 return f"#{max(0, min(255, r)):02x}{max(0, min(255, g)):02x}{max(0, min(255, b)):02x}"
             except Exception:
                 return ""
@@ -41,6 +49,8 @@ def _eval_color_node(node: ast.AST) -> str:
             "BLACK": "#000000",
             "WHITE": "#ffffff",
             "GRAY": "#808080",
+            "LIGHT_GRAY": "#c8c8c8",
+            "DARK_GRAY": "#3c3c3c",
             "RED": "#ff3b30",
             "GREEN": "#34c759",
             "BLUE": "#007aff",
@@ -49,13 +59,27 @@ def _eval_color_node(node: ast.AST) -> str:
             "CYAN": "#00ffff",
             "MAGENTA": "#ff00ff",
             "PURPLE": "#af52de",
+            "PINK": "#ffc0cb",
+            "BROWN": "#a52a2a",
             "ACCENT_BLUE": "#0a84ff",
             "ACCENT_GREEN": "#30d158",
             "ACCENT_RED": "#ff453a",
             "ACCENT_ORANGE": "#ff9f0a",
+            "ACCENT_YELLOW": "#ffd60a",
+            "ACCENT_PURPLE": "#bf5af2",
         }
         return named.get(node.attr, "")
     return ""
+
+
+def _eval_str(node: Optional[ast.AST], env: dict, default: str = "") -> str:
+    if node is None:
+        return default
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.Name) and f"__str_{node.id}" in env:
+        return env[f"__str_{node.id}"]
+    return default
 
 
 def _lit(node: Optional[ast.AST], default=None):
@@ -124,7 +148,7 @@ def _eval_num(node: Optional[ast.AST], env: dict, default=None):
 
 
 def _update_env_from_assign(node: ast.Assign, env: dict):
-    """Record simple scalar/tuple numeric assignments (e.g. PAD_X = 12, sw, sh = gfx.WIDTH, gfx.HEIGHT)."""
+    """Record scalar numeric, string, color, and list assignments."""
     if len(node.targets) != 1:
         return
     tgt = node.targets[0]
@@ -132,6 +156,28 @@ def _update_env_from_assign(node: ast.Assign, env: dict):
         v = _eval_num(node.value, env, None)
         if v is not None:
             env[tgt.id] = v
+            return
+        col = _eval_color_node(node.value, env)
+        if col:
+            env[f"__col_{tgt.id}"] = col
+            return
+        if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+            env[f"__str_{tgt.id}"] = node.value.value
+            return
+        if isinstance(node.value, (ast.List, ast.Tuple)):
+            items = []
+            for el in node.value.elts:
+                c = _eval_color_node(el, env)
+                if c:
+                    items.append(("color", c))
+                else:
+                    nv = _eval_num(el, env, None)
+                    if nv is not None:
+                        items.append(("num", nv))
+                    elif isinstance(el, ast.Constant):
+                        items.append(("lit", el.value))
+            if items:
+                env[f"__list_{tgt.id}"] = items
     elif isinstance(tgt, (ast.Tuple, ast.List)) and isinstance(node.value, (ast.Tuple, ast.List)):
         if len(tgt.elts) == len(node.value.elts):
             for t_el, v_el in zip(tgt.elts, node.value.elts):
@@ -139,6 +185,20 @@ def _update_env_from_assign(node: ast.Assign, env: dict):
                     v = _eval_num(v_el, env, None)
                     if v is not None:
                         env[t_el.id] = v
+
+
+def _update_env_from_augassign(node: ast.AugAssign, env: dict):
+    if not isinstance(node.target, ast.Name):
+        return
+    name = node.target.id
+    cur = env.get(name)
+    rhs = _eval_num(node.value, env, None)
+    if cur is None or rhs is None:
+        return
+    if isinstance(node.op, ast.Add):
+        env[name] = cur + rhs
+    elif isinstance(node.op, ast.Sub):
+        env[name] = cur - rhs
 
 
 def parse_graphics_script(code: str) -> Optional[dict]:
@@ -206,13 +266,40 @@ def parse_graphics_script(code: str) -> Optional[dict]:
 
         def iter_stmts(block: list[ast.stmt]):
             for s in block:
+                if isinstance(s, ast.For) and isinstance(s.target, ast.Name):
+                    seq = None
+                    if isinstance(s.iter, ast.Name):
+                        seq = local_env.get(f"__list_{s.iter.id}")
+                    elif isinstance(s.iter, (ast.List, ast.Tuple)):
+                        seq = []
+                        for el in s.iter.elts:
+                            c = _eval_color_node(el, local_env)
+                            if c:
+                                seq.append(("color", c))
+                            else:
+                                nv = _eval_num(el, local_env, None)
+                                if nv is not None:
+                                    seq.append(("num", nv))
+                    if seq:
+                        var = s.target.id
+                        for kind, val in seq:
+                            if kind == "color":
+                                local_env[f"__col_{var}"] = val
+                            elif kind == "num":
+                                local_env[var] = val
+                            yield from iter_stmts(s.body)
+                        continue
                 yield s
                 if isinstance(s, ast.Try):
                     yield from iter_stmts(s.body)
                 elif isinstance(s, (ast.If, ast.With)):
                     yield from iter_stmts(s.body)
 
+        used_names: set[str] = set()
         for st in iter_stmts(stmts):
+            if isinstance(st, ast.AugAssign):
+                _update_env_from_augassign(st, local_env)
+                continue
             # gfx.set_mode("light", ...)
             if isinstance(st, ast.Expr) and isinstance(st.value, ast.Call):
                 call = st.value
@@ -239,21 +326,21 @@ def parse_graphics_script(code: str) -> Optional[dict]:
             if cls_name == "UIWindow":
                 found_window = True
                 if "title" in kw:
-                    t = _lit(kw["title"])
-                    if isinstance(t, str):
+                    t = _eval_str(kw["title"], local_env, "")
+                    if t:
                         scr_meta["title"] = t
                 if "background" in kw:
-                    bg = _eval_color_node(kw["background"])
+                    bg = _eval_color_node(kw["background"], local_env)
                     if bg:
                         scr_meta["screen_bg"] = "" if bg == "#000000" else bg
                 if "taskbar_color" in kw:
-                    scr_meta["taskbar_bg"] = _eval_color_node(kw["taskbar_color"])
+                    scr_meta["taskbar_bg"] = _eval_color_node(kw["taskbar_color"], local_env)
                 if "title_color" in kw:
-                    scr_meta["title_fg"] = _eval_color_node(kw["title_color"])
+                    scr_meta["title_fg"] = _eval_color_node(kw["title_color"], local_env)
                 if "taskbar_height" in kw:
-                    th = _lit(kw["taskbar_height"])
-                    if isinstance(th, int):
-                        scr_meta["taskbar_h"] = th
+                    th = _eval_num(kw["taskbar_height"], local_env, None)
+                    if isinstance(th, (int, float)):
+                        scr_meta["taskbar_h"] = int(th)
                 if "exit_button" in kw:
                     eb = _lit(kw["exit_button"])
                     if isinstance(eb, bool):
@@ -283,6 +370,12 @@ def parse_graphics_script(code: str) -> Optional[dict]:
                 continue
 
             vname = st.targets[0].id if (len(st.targets) == 1 and isinstance(st.targets[0], ast.Name)) else f"{wtype.lower()}_1"
+            if vname in used_names:
+                n = 2
+                while f"{vname}_{n}" in used_names:
+                    n += 1
+                vname = f"{vname}_{n}"
+            used_names.add(vname)
             args = call.args
             x = int(_eval_num(args[1], local_env, 20) if len(args) > 1 else 20)
             y = int(_eval_num(args[2], local_env, 50) if len(args) > 2 else 50)
@@ -313,10 +406,10 @@ def parse_graphics_script(code: str) -> Optional[dict]:
                 h = int(_eval_num(args[4], local_env, 30) if len(args) > 4 else 30)
                 if wtype == "Button":
                     txt = _lit(args[5], "Button") if len(args) > 5 else _lit(kw.get("text"), "Button")
-                    label = str(txt)
-                    color = _eval_color_node(kw["color"]) if "color" in kw else ""
+                    label = str(txt if txt is not None else "")
+                    color = _eval_color_node(kw["color"], local_env) if "color" in kw else ""
                     if "text_color" in kw:
-                        extra["text_color"] = _eval_color_node(kw["text_color"])
+                        extra["text_color"] = _eval_color_node(kw["text_color"], local_env)
                     if "radius" in kw:
                         extra["radius"] = int(_lit(kw["radius"], 8) or 8)
                     if "scale" in kw:
@@ -338,10 +431,10 @@ def parse_graphics_script(code: str) -> Optional[dict]:
                     if "show_percent" in kw:
                         extra["show_percent"] = bool(_lit(kw["show_percent"], True))
                 elif wtype == "Card":
-                    label = str(_lit(kw.get("title"), "Card") or "Card")
-                    color = _eval_color_node(kw["bg"]) if "bg" in kw else ""
+                    label = _eval_str(kw.get("title"), local_env, "")
+                    color = _eval_color_node(kw["bg"], local_env) if "bg" in kw else ""
                     if "border" in kw:
-                        extra["border"] = _eval_color_node(kw["border"])
+                        extra["border"] = _eval_color_node(kw["border"], local_env)
                     if "radius" in kw:
                         extra["radius"] = int(_lit(kw["radius"], 10) or 10)
                 elif wtype == "List":

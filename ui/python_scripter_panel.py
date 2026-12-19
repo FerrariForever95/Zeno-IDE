@@ -107,19 +107,19 @@ class PythonScripterPanel(ttk.Frame):
         self.status_lbl = ttk.Label(row1, text="● Disconnected", foreground="#f14c4c")
         self.status_lbl.pack(side="right", padx=6)
 
-        # Row 2: Script files & App Packaging (Device transfers live in Files context menu)
+        # Row 2: Script files (left) & UI Studio / App Bundle actions (right)
         row2 = ttk.Frame(container)
-        row2.pack(fill="x")
+        row2.pack(fill="x", pady=(2, 0))
 
-        ttk.Button(row2, text="New Script", command=lambda: self.editor.new_file()).pack(side="left", padx=2)
-        ttk.Button(row2, text="Open...", command=self._open_local_file).pack(side="left", padx=2)
-        ttk.Button(row2, text="Save (Ctrl+S)", command=lambda: self.save_active()).pack(side="left", padx=2)
+        ttk.Button(row2, text="New Script", command=lambda: self.editor.new_file()).pack(side="left", padx=(0, 3))
+        ttk.Button(row2, text="Open...", command=self._open_local_file).pack(side="left", padx=3)
+        ttk.Button(row2, text="Save (Ctrl+S)", command=lambda: self.save_active()).pack(side="left", padx=3)
 
-        ttk.Button(row2, text="Build & Deploy App...", style="Accent.TButton", command=self._open_app_builder).pack(side="right", padx=2)
-        ttk.Button(row2, text="Save App to Computer...", command=self._save_app_to_computer).pack(side="right", padx=2)
-        ttk.Button(row2, text="Open App from Computer...", command=self._open_app_in_ui_editor).pack(side="right", padx=2)
-        ttk.Button(row2, text="View in UI Editor", command=self._sync_script_to_studio).pack(side="right", padx=2)
-        ttk.Button(row2, text="Edit Logo (50×50)...", command=self._open_logo_editor).pack(side="right", padx=2)
+        ttk.Button(row2, text="Build & Deploy App...", style="Accent.TButton", command=self._open_app_builder).pack(side="right", padx=(4, 0))
+        ttk.Button(row2, text="Save App to Computer...", command=self._save_app_to_computer).pack(side="right", padx=3)
+        ttk.Separator(row2, orient="vertical").pack(side="right", fill="y", padx=6)
+        ttk.Button(row2, text="Open App from Computer...", command=self._open_app_in_ui_editor).pack(side="right", padx=3)
+        ttk.Button(row2, text="View in UI Editor", command=self._sync_script_to_studio).pack(side="right", padx=3)
 
     # ── Body: App Project + Device Explorer (Left) | Editor + REPL (Right) ─
     def _build_body(self):

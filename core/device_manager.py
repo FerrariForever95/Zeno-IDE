@@ -252,6 +252,8 @@ def _walk(d, out):
     except OSError:
         return
     for name in sorted(entries):
+        if name == '.sys':
+            continue
         p = (d.rstrip('/') + '/' + name) if d != '/' else ('/' + name)
         try:
             st = os.stat(p)

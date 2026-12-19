@@ -714,6 +714,7 @@ class ZenoIDE(tk.Tk):
         self.ui_studio_panel.refresh_from_project()
         self.ui_studio_panel.sync_from_project_script()
         self._select_level("studio")
+        self.after(30, self.ui_studio_panel._on_orientation_change)
 
     # ── Plugins ──────────────────────────────────────────────────────────
     def _load_plugins(self):

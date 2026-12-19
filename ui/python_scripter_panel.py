@@ -1205,7 +1205,7 @@ class PythonScripterPanel(ttk.Frame):
             self._hide_hover_preview()
             return
         if is_device:
-            entry = self._tree_entries.get(iid)
+            entry = self._tree_paths.get(iid)
             if not entry or entry.is_dir or not is_image_filename(entry.name):
                 self._hide_hover_preview()
                 return

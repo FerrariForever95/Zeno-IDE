@@ -24,6 +24,7 @@ from core.paths import IDE_THEMES, get_ide_theme
 from ui.editor import highlight_text_widget
 from ui.logo_editor_dialog import LogoEditorDialog
 from ui.app_deploy_dialog import AppDeployDialog
+from ui.simulator_window import ZenoSimulatorWindow
 
 log = get_logger("ui_studio")
 
@@ -345,7 +346,19 @@ class UIStudioPanel(ttk.Frame):
         ttk.Button(bar, text="Load .zui", command=self._load_design).pack(side="left", padx=2)
 
         ttk.Button(bar, text="Deploy to Device...", style="Accent.TButton", command=self._open_app_deploy).pack(side="right", padx=2)
+        ttk.Button(bar, text="▶ Simulate", command=self._run_simulator).pack(side="right", padx=2)
         ttk.Button(bar, text="Save .py...", command=self._save_to_repo).pack(side="right", padx=2)
+
+    def _run_simulator(self):
+        code = self.generate_code()
+        app_name = self.app_name_var.get().strip() or "MyZenoApp"
+        gfx_dir = self.repo_root / "ports" / "esp32" / "modules"
+        ZenoSimulatorWindow(
+            self,
+            title=app_name,
+            code=code,
+            graphics_dir=gfx_dir if gfx_dir.is_dir() else None,
+        )
 
     # ── Main Notebook (Design / Generated Code) ───────────────────────────
     def _build_notebook(self):

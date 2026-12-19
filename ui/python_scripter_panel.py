@@ -22,10 +22,12 @@ from core.app_project import ZenoAppProject
 from core.device_manager import MicroPythonDevice, DeviceEntry, DeviceError
 from core.logging_util import get_logger
 from core.native_dialogs import ask_open_file, ask_open_files, ask_save_file, ask_directory
+from core.paths import get_repo_path
 from ui.editor import EditorPanel
 from ui.console_panel import ScrollingText, DeviceTerminalTab, list_serial_ports
 from ui.app_deploy_dialog import AppDeployDialog
 from ui.logo_editor_dialog import LogoEditorDialog
+from ui.simulator_window import ZenoSimulatorWindow
 
 log = get_logger("python_scripter")
 
@@ -96,6 +98,7 @@ class PythonScripterPanel(ttk.Frame):
         ttk.Separator(row1, orient="vertical").pack(side="left", fill="y", padx=6)
 
         ttk.Button(row1, text="▶ Run on Device (F5)", command=self._run_active_on_device).pack(side="left", padx=2)
+        ttk.Button(row1, text="▶ Simulate", command=self._run_simulator).pack(side="left", padx=2)
         ttk.Button(row1, text="Interrupt (Ctrl+C)", command=self._send_interrupt).pack(side="left", padx=2)
         ttk.Button(row1, text="Hard Reset", command=self._hard_reset).pack(side="left", padx=2)
 
@@ -1166,6 +1169,21 @@ class PythonScripterPanel(ttk.Frame):
         )
 
     # ── Execution & REPL (Thonny-style live Shell) ────────────────────────
+    def _run_simulator(self):
+        tab = self.editor._get_active_tab()
+        if tab is None:
+            messagebox.showinfo("Simulate", "Open or write a Zeno OS Python script first.", parent=self)
+            return
+        code = tab.text.get("1.0", "end-1c")
+        title = Path(tab.path).name if tab.path else "Script"
+        gfx_dir = get_repo_path() / "ports" / "esp32" / "modules"
+        ZenoSimulatorWindow(
+            self,
+            title=title,
+            code=code,
+            graphics_dir=gfx_dir if gfx_dir.is_dir() else None,
+        )
+
     def _run_active_on_device(self):
         if not self.device.is_connected():
             messagebox.showwarning("Device", "Connect to a MicroPython device first.")

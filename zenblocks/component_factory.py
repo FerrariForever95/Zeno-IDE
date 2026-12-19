@@ -62,3 +62,11 @@ class ComponentBlockFactory:
             if w.type in ["Toggle", "Checkbox", "Slider", "ProgressBar"]:
                 ComponentBlockFactory.create_set_property_block(w_name, "value")
                 ComponentBlockFactory.create_get_property_block(w_name, "value")
+            if w.type == "Chart":
+                b_type = f"ui_{w_name.lower()}_push"
+                label = f"{w_name}.push"
+                ComponentBlockFactory._ensure_registered(
+                    b_type, "UI Components", "statement", ["value"], "statement",
+                    f"{w_name}.push({{0}})",
+                    label=label,
+                )

@@ -95,13 +95,16 @@ def register_variable_blocks():
 def register_graphics_blocks():
     BlockRegistry.register(BlockDef(block_type="gfx_fill_rect", category="Graphics", shape="statement", label="fill rect", inputs=["value", "value", "value", "value", "value"], output="statement", code_template="gfx.fill_rect({0}, {1}, {2}, {3}, {4})"))
     BlockRegistry.register(BlockDef(block_type="gfx_draw_rect", category="Graphics", shape="statement", label="draw rect", inputs=["value", "value", "value", "value", "value"], output="statement", code_template="gfx.draw_rect({0}, {1}, {2}, {3}, {4})"))
+    BlockRegistry.register(BlockDef(block_type="gfx_draw_rounded_rect", category="Graphics", shape="statement", label="round rect", inputs=["value", "value", "value", "value", "value", "value"], output="statement", code_template="gfx.draw_rounded_rect({0}, {1}, {2}, {3}, {4}, {5})"))
     BlockRegistry.register(BlockDef(block_type="gfx_draw_circle", category="Graphics", shape="statement", label="draw circle", inputs=["value", "value", "value", "value"], output="statement", code_template="gfx.draw_circle({0}, {1}, {2}, {3})"))
+    BlockRegistry.register(BlockDef(block_type="gfx_fill_circle", category="Graphics", shape="statement", label="fill circle", inputs=["value", "value", "value", "value"], output="statement", code_template="gfx.fill_circle({0}, {1}, {2}, {3})"))
     BlockRegistry.register(BlockDef(block_type="gfx_draw_line", category="Graphics", shape="statement", label="draw line", inputs=["value", "value", "value", "value", "value"], output="statement", code_template="gfx.draw_line({0}, {1}, {2}, {3}, {4})"))
     BlockRegistry.register(BlockDef(block_type="gfx_draw_text", category="Graphics", shape="statement", label="draw text", inputs=["value", "value", "value", "value"], output="statement", code_template="gfx.draw_text({0}, {1}, {2}, {3})"))
     BlockRegistry.register(BlockDef(block_type="gfx_clear", category="Graphics", shape="statement", label="clear", output="statement", code_template="gfx.clear()"))
     BlockRegistry.register(BlockDef(block_type="gfx_show_toast", category="Graphics", shape="statement", label="show toast", inputs=["value"], output="statement", code_template="gfx.show_toast({0})"))
     BlockRegistry.register(BlockDef(block_type="gfx_alert", category="Graphics", shape="statement", label="alert", inputs=["value", "value"], output="statement", code_template="gfx.alert({0}, {1})"))
     BlockRegistry.register(BlockDef(block_type="gfx_set_mode", category="Graphics", shape="statement", label="set mode", inputs=["value"], output="statement", code_template="gfx.set_mode({0})"))
+    BlockRegistry.register(BlockDef(block_type="gfx_switch_screen", category="Graphics", shape="statement", label="switch screen", inputs=["value"], output="statement", code_template="switch_screen({0})"))
 
 def register_services_blocks():
     BlockRegistry.register(BlockDef(block_type="svc_delay", category="Services", shape="statement", label="delay", inputs=["value"], output="statement", code_template="services.delay({0})"))

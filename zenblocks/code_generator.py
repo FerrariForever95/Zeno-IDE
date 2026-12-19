@@ -29,7 +29,9 @@ class CodeGenerator:
                     needs_time = True
                     
         if needs_graphics:
-            module_body.append(ast.Import(names=[ast.alias(name='graphics')]))
+            module_body.append(
+                ast.ImportFrom(module='Graphics', names=[ast.alias(name='Graphics', asname='gfx')], level=0)
+            )
         if needs_services:
             module_body.append(ast.Import(names=[ast.alias(name='services')]))
         if needs_random:
@@ -71,8 +73,8 @@ class CodeGenerator:
             
         kwargs = {}
         # Fill defaults if missing
-        if not input_values and b_def.inputs:
-            input_values = ["None"] * len(b_def.inputs)
+        while len(input_values) < len(b_def.inputs):
+            input_values.append("None")
 
         template = b_def.code_template
         if not template:
@@ -89,6 +91,7 @@ class CodeGenerator:
             
         if is_body:
             formatted_code = formatted_code.replace("{body}", "    pass")
+            formatted_code = formatted_code.replace("{body_else}", "    pass")
 
         try:
             parsed = ast.parse(formatted_code)

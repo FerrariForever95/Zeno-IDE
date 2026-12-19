@@ -72,6 +72,8 @@ class LogoEditorDialog(tk.Toplevel):
 
         self._build_ui()
         self._render()
+        self.bind("<Control-s>", lambda *_: self._confirm())
+        self.bind("<Control-S>", lambda *_: self._confirm())
         self.update_idletasks()
         self.grab_set()
 
@@ -143,7 +145,7 @@ class LogoEditorDialog(tk.Toplevel):
         fmt_cb.pack(fill="x", pady=(0, 10))
         fmt_cb.bind("<<ComboboxSelected>>", lambda *_: self._render())
 
-        ttk.Button(right, text="Use Logo (50×50)", command=self._confirm).pack(fill="x", pady=4)
+        ttk.Button(right, text="Save Logo", style="Accent.TButton", command=self._confirm).pack(fill="x", pady=4)
         ttk.Button(right, text="Export Logo...", command=self._export_file).pack(fill="x", pady=4)
         ttk.Button(right, text="Cancel", command=self.destroy).pack(fill="x", pady=4)
 

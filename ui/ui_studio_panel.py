@@ -312,6 +312,10 @@ class UIStudioPanel(ttk.Frame):
         self._redraw_canvas()
         self._sync_to_project()
         self.app_name_var.trace_add("write", lambda *_: self._sync_to_project())
+        if self.app_project is not None:
+            self.app_project.add_listener(
+                lambda src: self.refresh_from_project() if src != "studio" else None
+            )
 
     @property
     def widgets(self) -> list[StudioWidget]:
@@ -978,6 +982,7 @@ class UIStudioPanel(ttk.Frame):
                 self._proj_logo_tk = ImageTk.PhotoImage(img)
                 self._proj_logo_canvas.delete("all")
                 self._proj_logo_canvas.create_image(2, 2, anchor="nw", image=self._proj_logo_tk)
+                self._proj_logo_canvas.update_idletasks()
             except Exception:
                 pass
 

@@ -185,9 +185,16 @@ class MicroPythonDevice:
         for attempt in range(3):
             self._rx_buf.clear()
             self._ser.reset_input_buffer()
-            # Interrupt any running loop (e.g. Graphics.py app)
+            # Interrupt any running loop (e.g. Graphics.py app or ZenCMD)
             self._ser.write(b"\r\x03\x03")
-            time.sleep(0.15 + attempt * 0.15)
+            time.sleep(0.25 + attempt * 0.2)
+            waiting = self._ser.in_waiting
+            if waiting:
+                peek = self._ser.read(waiting)
+                # If ZenCMD shell is active, send 'exit' to return to MicroPython REPL
+                if b"#:$" in peek or b"ZenCMD" in peek:
+                    self._ser.write(b"exit\r\n")
+                    time.sleep(0.25)
             self._ser.reset_input_buffer()
             self._rx_buf.clear()
             self._ser.write(b"\r\x01")  # Ctrl-A: enter raw REPL

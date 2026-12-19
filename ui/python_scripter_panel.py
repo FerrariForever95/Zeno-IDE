@@ -101,19 +101,13 @@ class PythonScripterPanel(ttk.Frame):
         self.status_lbl = ttk.Label(row1, text="● Disconnected", foreground="#f14c4c")
         self.status_lbl.pack(side="right", padx=6)
 
-        # Row 2: Script files, Device transfer & App Packaging
+        # Row 2: Script files & App Packaging (Device transfers live in Files context menu)
         row2 = ttk.Frame(container)
         row2.pack(fill="x")
 
         ttk.Button(row2, text="New Script", command=lambda: self.editor.new_file()).pack(side="left", padx=2)
         ttk.Button(row2, text="Open...", command=self._open_local_file).pack(side="left", padx=2)
         ttk.Button(row2, text="Save (Ctrl+S)", command=lambda: self.save_active()).pack(side="left", padx=2)
-        ttk.Button(row2, text="Save to Device...", command=lambda: self._save_active_to_device(prompt_path=True)).pack(side="left", padx=2)
-
-        ttk.Separator(row2, orient="vertical").pack(side="left", fill="y", padx=6)
-
-        ttk.Button(row2, text="Upload Files...", command=self._upload_files).pack(side="left", padx=2)
-        ttk.Button(row2, text="Download All...", command=self._download_all_from_device).pack(side="left", padx=2)
 
         ttk.Button(row2, text="Build & Deploy App...", style="Accent.TButton", command=self._open_app_builder).pack(side="right", padx=2)
         ttk.Button(row2, text="Edit Logo (50×50)...", command=self._open_logo_editor).pack(side="right", padx=2)
@@ -202,7 +196,6 @@ class PythonScripterPanel(ttk.Frame):
         hdr.grid(row=0, column=0, columnspan=2, sticky="ew", padx=6, pady=(6, 2))
         ttk.Label(hdr, text="ZENO OS DEVICE", font=("Segoe UI", 9, "bold")).pack(side="left")
         ttk.Button(hdr, text="⟳", width=3, command=self.refresh_device_files).pack(side="right", padx=1)
-        ttk.Button(hdr, text="Download", command=self._download_selected).pack(side="right", padx=2)
 
         search_row = ttk.Frame(left)
         search_row.grid(row=1, column=0, columnspan=2, sticky="ew", padx=6, pady=4)
@@ -430,6 +423,9 @@ class PythonScripterPanel(ttk.Frame):
 
         port = self.port_var.get().strip()
         baud = int(self.baud_var.get() or 115200)
+        if hasattr(self, "device_terminal_tab") and self.device_terminal_tab.device.is_connected():
+            if self.device_terminal_tab.device.port == port:
+                self.device_terminal_tab._disconnect()
         self.connect_btn.configure(state="disabled", text="Connecting...")
         self.status_lbl.configure(text=f"Connecting {port}...", foreground="#e5c07b")
         if self.on_busy:

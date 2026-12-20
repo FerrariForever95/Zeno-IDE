@@ -1,22 +1,73 @@
 """
-blocks_editor_panel.py — Top-level ZenBlocks Visual Logic Editor for Zeno OS IDE.
+blocks_editor_panel.py — Top-level ScratchPy-powered Blocks Editor for Zeno OS IDE.
 
-Sits between UI Studio (Level 1) and Python Scripter (Level 3) in the workflow:
-  1. UI Studio  ->  2. Blocks Editor  ->  3. Python Scripter  ->  4. OSBuilder
+Embeds ZDStudios/scratchpy-studio (pure Python + Tkinter, MIT) directly inside
+Zeno OS IDE with Zeno OS Graphics.py and UI Studio component blocks.
 """
 
+import json
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk, messagebox, simpledialog
 from typing import Callable, Optional
 
-from zenblocks.workspace import WorkspaceController
-from zenblocks.palette import PaletteController
-from zenblocks.component_factory import ComponentBlockFactory
-from zenblocks.code_generator import CodeGenerator
+import third_party.scratchpy.scratchpy_studio as sp
+
+
+def _register_zeno_blocks():
+    """Register Zeno OS Graphics.py and UI Studio categories/blocks in ScratchPy."""
+    if "zeno_gfx" not in sp.CATS:
+        sp.CATS["zeno_gfx"] = {"name": "Zeno GFX", "color": "#9966FF", "dark": "#774DCB"}
+        sp.CAT_ORDER.insert(0, "zeno_gfx")
+        sp.PALETTE.setdefault("zeno_gfx", [])
+
+    if "zeno_ui" not in sp.CATS:
+        sp.CATS["zeno_ui"] = {"name": "Zeno UI", "color": "#FF6680", "dark": "#E64D66"}
+        sp.CAT_ORDER.insert(1, "zeno_ui")
+        sp.PALETTE.setdefault("zeno_ui", [])
+
+    if "zeno_clear" in sp.SPECS:
+        return
+
+    gfx_imp = ("import Graphics as gfx",)
+    cols = "gfx.ACCENT_BLUE|gfx.ACCENT_GREEN|gfx.ACCENT_RED|gfx.WHITE|gfx.BLACK|gfx.ACCENT_ORANGE|gfx.ACCENT_YELLOW|gfx.ACCENT_PURPLE"
+    sp.B("zeno_clear", "zeno_gfx", "stack", "clear screen",
+         code="gfx.clear()", imports=gfx_imp,
+         tip="Clear the LCD screen to the active theme background.")
+    sp.B("zeno_fill_rect", "zeno_gfx", "stack",
+         f"fill rect x %n(x,10) y %n(y,40) w %n(w,100) h %n(h,50) color %d(color,{cols})",
+         code="gfx.fill_rect({x}, {y}, {w}, {h}, {color})", imports=gfx_imp)
+    sp.B("zeno_draw_rect", "zeno_gfx", "stack",
+         f"draw rect x %n(x,10) y %n(y,40) w %n(w,100) h %n(h,50) color %d(color,gfx.WHITE|{cols})",
+         code="gfx.draw_rect({x}, {y}, {w}, {h}, {color})", imports=gfx_imp)
+    sp.B("zeno_round_rect", "zeno_gfx", "stack",
+         f"round rect x %n(x,10) y %n(y,40) w %n(w,120) h %n(h,40) r %n(r,8) color %d(color,{cols})",
+         code="gfx.draw_rounded_rect({x}, {y}, {w}, {h}, {r}, {color}, True)", imports=gfx_imp)
+    sp.B("zeno_fill_circle", "zeno_gfx", "stack",
+         f"fill circle x %n(x,100) y %n(y,100) r %n(r,20) color %d(color,gfx.ACCENT_GREEN|{cols})",
+         code="gfx.fill_circle({x}, {y}, {r}, {color})", imports=gfx_imp)
+    sp.B("zeno_draw_text", "zeno_gfx", "stack",
+         f"draw text %s(text,Hello Zeno) at x %n(x,20) y %n(y,50) color %d(color,gfx.WHITE|{cols})",
+         code="gfx.draw_text({x}, {y}, {text}, {color})", imports=gfx_imp)
+    sp.B("zeno_draw_line", "zeno_gfx", "stack",
+         f"draw line x0 %n(x0,0) y0 %n(y0,0) x1 %n(x1,100) y1 %n(y1,100) color %d(color,gfx.WHITE|{cols})",
+         code="gfx.draw_line({x0}, {y0}, {x1}, {y1}, {color})", imports=gfx_imp)
+    sp.B("zeno_sleep_ms", "zeno_gfx", "stack",
+         "wait %n(ms,100) ms",
+         code="time.sleep_ms(int({ms}))", imports=("import time",))
+    sp.B("zeno_color565", "zeno_gfx", "reporter",
+         "rgb(%n(r,255), %n(g,0), %n(b,0))",
+         code="gfx.color565(int({r}), int({g}), int({b}))", imports=gfx_imp)
+
+
+def _safe_ident(name: str, fallback: str = "widget") -> str:
+    cleaned = "".join(c if (c.isalnum() or c == "_") else "_" for c in (name or "").strip())
+    if not cleaned or cleaned[0].isdigit():
+        cleaned = f"{fallback}_{cleaned}" if cleaned else fallback
+    return cleaned
 
 
 class BlocksEditorPanel(ttk.Frame):
-    """Top-level ZenBlocks workspace synced with UI Studio widgets."""
+    """ScratchPy Studio-backed visual block editor synced with Zeno OS IDE."""
 
     def __init__(
         self,
@@ -30,6 +81,18 @@ class BlocksEditorPanel(ttk.Frame):
         self.on_send_to_scripter = on_send_to_scripter
         self.on_deploy_app = on_deploy_app
 
+        _register_zeno_blocks()
+
+        self.project = sp.Project()
+        self.renderer = sp.Renderer(self.project)
+        self.anim = sp.Animator(self)
+        self.ui = sp.UI
+        self.undo_stack: list[str] = []
+        self.console = None
+        self.interpreter = None
+        self._preview_job: Optional[str] = None
+        self._zeno_ui_spec_ids: list[str] = []
+
         self._build_ui()
 
     def _build_ui(self):
@@ -42,27 +105,19 @@ class BlocksEditorPanel(ttk.Frame):
 
         ttk.Label(
             bar,
-            text="ZenBlocks Visual Logic",
+            text="Blocks Editor (ScratchPy)",
             font=("Segoe UI", 10, "bold"),
-        ).pack(side="left", padx=(0, 12))
+        ).pack(side="left", padx=(0, 10))
 
-        ttk.Button(
-            bar,
-            text="Sync UI Components",
-            command=self._handle_sync,
-        ).pack(side="left", padx=2)
+        ttk.Button(bar, text="Sync UI Components", command=self._handle_sync).pack(side="left", padx=2)
+        ttk.Button(bar, text="Undo", command=self.undo).pack(side="left", padx=2)
+        ttk.Button(bar, text="Clean Up", command=lambda: self.workspace.cleanup()).pack(side="left", padx=2)
+        ttk.Button(bar, text="−", width=3, command=lambda: self._zoom(-0.1)).pack(side="left", padx=(6, 1))
+        ttk.Button(bar, text="+", width=3, command=lambda: self._zoom(0.1)).pack(side="left", padx=(1, 4))
+        ttk.Button(bar, text="Clear Blocks", command=self._handle_clear).pack(side="left", padx=2)
 
-        ttk.Button(
-            bar,
-            text="Delete Selected",
-            command=lambda: self.workspace.delete_selected(),
-        ).pack(side="left", padx=2)
-
-        ttk.Button(
-            bar,
-            text="Clear Blocks",
-            command=self._handle_clear,
-        ).pack(side="left", padx=2)
+        self._status_var = tk.StringVar(value="Ready.")
+        ttk.Label(bar, textvariable=self._status_var, style="Muted.TLabel").pack(side="left", padx=10)
 
         if self.on_deploy_app is not None:
             ttk.Button(
@@ -79,63 +134,202 @@ class BlocksEditorPanel(ttk.Frame):
                 command=self.on_send_to_scripter,
             ).pack(side="right", padx=2)
 
-        # Main workspace: Palette (left) | Block Canvas (center) | Live Python (right)
+        # Main PanedWindow: Categories+Palette (left) | Workspace (center) | Live Python (right)
         paned = ttk.Panedwindow(self, orient="horizontal")
         paned.grid(row=1, column=0, sticky="nsew")
 
-        pal_frame = ttk.Frame(paned, width=300)
-        ws_frame = ttk.Frame(paned)
-        code_frame = ttk.Frame(paned, width=320)
-        paned.add(pal_frame, weight=0)
-        paned.add(ws_frame, weight=1)
-        paned.add(code_frame, weight=0)
+        left = tk.Frame(paned, bg=sp.UI["panel"])
+        self.categories = sp.CategoryStrip(left, self)
+        self.categories.pack(side="left", fill="y")
+        self.palette = sp.PaletteView(left, self)
+        self.palette.pack(side="left", fill="both", expand=True)
+        paned.add(left, weight=0)
 
-        code_frame.rowconfigure(1, weight=1)
-        code_frame.columnconfigure(0, weight=1)
-        ttk.Label(code_frame, text="Generated Python (Live)", font=("Segoe UI", 9, "bold")).grid(
-            row=0, column=0, sticky="w", padx=6, pady=(6, 2)
-        )
-        self.code_preview = tk.Text(
-            code_frame,
-            width=38,
-            bg="#15171c",
-            fg="#e6e9ef",
-            insertbackground="#e6e9ef",
-            font=("JetBrains Mono", 9),
-            relief="flat",
-            padx=8,
-            pady=8,
-        )
-        self.code_preview.grid(row=1, column=0, sticky="nsew", padx=4, pady=(0, 4))
+        center = tk.Frame(paned, bg=sp.UI["panel"])
+        self.workspace = sp.WorkspaceView(center, self)
+        self.workspace.pack(fill="both", expand=True)
+        self.workspace.set_file(self.project.files[0])
+        paned.add(center, weight=3)
 
-        self.workspace = WorkspaceController(ws_frame, on_graph_changed=self._refresh_code_preview)
-        self.palette = PaletteController(pal_frame, self.workspace)
-        self._refresh_code_preview()
+        right = ttk.Frame(paned, width=340)
+        self.code_pane = sp.CodePane(right, self)
+        self.code_pane.pack(fill="both", expand=True)
+        paned.add(right, weight=1)
 
-    def _refresh_code_preview(self):
-        if not hasattr(self, "code_preview"):
+        self.palette.rebuild()
+        self._update_preview()
+
+    # ── Host interface expected by ScratchPy widgets ───────────────────────
+    def animations_on(self) -> bool:
+        return False
+
+    def status(self, msg: str):
+        self._status_var.set(msg)
+
+    def over_palette(self, x_root: int) -> bool:
+        try:
+            px = self.palette.winfo_rootx()
+            pw = self.palette.winfo_width()
+            return px <= x_root <= px + pw
+        except Exception:
+            return False
+
+    def push_undo(self):
+        try:
+            self.undo_stack.append(self.project.snapshot())
+        except Exception:
             return
-        code = self.get_generated_code() or "# Drag or click blocks from the left palette.\n# Double-click a block to edit its inputs."
-        self.code_preview.configure(state="normal")
-        self.code_preview.delete("1.0", "end")
-        self.code_preview.insert("1.0", code)
-        self.code_preview.configure(state="disabled")
+        if len(self.undo_stack) > 60:
+            self.undo_stack.pop(0)
 
+    def undo(self):
+        if not self.undo_stack:
+            self.status("Nothing left to undo.")
+            return
+        snap = self.undo_stack.pop()
+        try:
+            data = json.loads(snap)
+        except Exception:
+            return
+        self.project = sp.Project.from_json(data)
+        self.renderer.project = self.project
+        self.workspace.set_file(self.project.files[0])
+        self.palette.rebuild()
+        self._update_preview()
+        self.status("Undone.")
+
+    def on_change(self):
+        self.project.dirty = True
+        if self._preview_job:
+            try:
+                self.after_cancel(self._preview_job)
+            except Exception:
+                pass
+        self._preview_job = self.after(120, self._update_preview)
+
+    def _update_preview(self):
+        self._preview_job = None
+        code = self.get_generated_code()
+        self.code_pane.show(code or "# Drag blocks from the palette onto the workspace.")
+
+    def export_current(self):
+        if self.on_send_to_scripter:
+            self.on_send_to_scripter()
+
+    def open_folder(self):
+        self.status("Use Python Scripter to save/browse files.")
+
+    def _zoom(self, delta: float):
+        self.renderer.set_scale(self.renderer.scale + delta)
+        self.workspace.set_file(self.project.files[0])
+        self.palette.rebuild()
+
+    def make_variable(self, then: Optional[Callable[[str], None]] = None):
+        name = simpledialog.askstring("New Variable", "Variable name:", parent=self)
+        if not name:
+            return
+        ident = _safe_ident(name, "var")
+        if ident not in self.project.variables:
+            self.push_undo()
+            self.project.variables.append(ident)
+            self.project.var_init.setdefault(ident, "0")
+            sp.ensure_var_spec(ident)
+            self.on_change()
+        self.palette.rebuild()
+        if then:
+            then(ident)
+
+    def make_list(self, then: Optional[Callable[[str], None]] = None):
+        name = simpledialog.askstring("New List", "List name:", parent=self)
+        if not name:
+            return
+        ident = _safe_ident(name, "items")
+        if ident not in self.project.lists:
+            self.push_undo()
+            self.project.lists.append(ident)
+            sp.ensure_list_spec(ident)
+            self.on_change()
+        self.palette.rebuild()
+        if then:
+            then(ident)
+
+    def make_function(self):
+        dlg = sp.FunctionDialog(self.winfo_toplevel(), self)
+        self.wait_window(dlg.top)
+        result = dlg.result
+        if not result:
+            return
+        self.push_undo()
+        existing = self.project.function_by_name(result["name"])
+        if existing:
+            existing.update(result)
+        else:
+            self.project.functions.append(result)
+        sp.ensure_func_specs(result)
+        spec = sp.SPECS.get("func::%s::def" % result["name"])
+        if spec is not None:
+            blk = sp.Block(spec)
+            blk.x, blk.y = 80.0, 80.0
+            self.project.files[0].scripts.append(blk)
+        self.workspace.set_file(self.project.files[0])
+        self.palette.rebuild()
+        self.on_change()
+
+    def open_packages(self):
+        messagebox.showinfo("Packages", "Use Python Scripter to manage device libraries.", parent=self)
+
+    def open_sound(self):
+        pass
+
+    def web_tester(self):
+        pass
+
+    # ── Zeno OS IDE Actions ────────────────────────────────────────────────
     def _handle_sync(self):
         if self.on_sync_widgets:
             self.on_sync_widgets()
 
     def _handle_clear(self):
-        if not self.workspace.graph.blocks:
+        f = self.project.files[0]
+        if not f.scripts:
             return
         if messagebox.askyesno("Clear Blocks", "Remove all blocks from the workspace?", parent=self):
-            self.workspace.clear()
+            self.push_undo()
+            f.scripts.clear()
+            self.workspace.set_file(f)
+            self.on_change()
 
     def sync_widgets(self, widgets: list):
-        """Register current screen's UI widgets in the ZenBlocks palette."""
-        ComponentBlockFactory.register_all_widgets(widgets)
-        if self.palette.active_category == "UI Components":
-            self.palette.refresh_blocks()
+        """Register current screen's UI Studio widgets as blocks in Zeno UI."""
+        for bid in self._zeno_ui_spec_ids:
+            sp.unregister(bid)
+        self._zeno_ui_spec_ids.clear()
+
+        for w in widgets:
+            wname = _safe_ident(getattr(w, "name", "widget"))
+            wtype = getattr(w, "type", "Widget")
+            bid_draw = f"zeno_ui::{wname}::draw"
+            sp.B(bid_draw, "zeno_ui", "stack", f"{wname}.draw()",
+                 code=f"{wname}.draw()", dynamic=True)
+            self._zeno_ui_spec_ids.append(bid_draw)
+
+            if wtype in ("Button", "Label", "Card"):
+                bid_txt = f"zeno_ui::{wname}::set_text"
+                sp.B(bid_txt, "zeno_ui", "stack", f"{wname} set text %s(text,Hello)",
+                     code=f"{wname}.set_text({{text}})", dynamic=True)
+                self._zeno_ui_spec_ids.append(bid_txt)
+            if wtype in ("Slider", "ProgressBar", "Toggle", "Checkbox"):
+                bid_val = f"zeno_ui::{wname}::set_value"
+                sp.B(bid_val, "zeno_ui", "stack", f"{wname} set value %n(value,50)",
+                     code=f"{wname}.set_value({{value}})", dynamic=True)
+                self._zeno_ui_spec_ids.append(bid_val)
+                bid_get = f"zeno_ui::{wname}::value"
+                sp.B(bid_get, "zeno_ui", "reporter", f"{wname}.value",
+                     code=f"{wname}.value", dynamic=True)
+                self._zeno_ui_spec_ids.append(bid_get)
+
+        if hasattr(self, "palette"):
+            self.palette.rebuild()
 
     def get_generated_code(self) -> str:
-        return CodeGenerator.generate(self.workspace.graph).strip()
+        return sp.CodeGen(self.project, self.project.files[0]).generate().strip()

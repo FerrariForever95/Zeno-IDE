@@ -34,22 +34,22 @@ def _register_zeno_blocks():
          code="gfx.clear()", imports=gfx_imp,
          tip="Clear the LCD screen to the active theme background.")
     sp.B("zeno_fill_rect", "zeno_gfx", "stack",
-         f"fill rect x %n(x,10) y %n(y,40) w %n(w,100) h %n(h,50) color %d(color,{cols})",
+         ["fill rect x %n(x,10) y %n(y,40)", "w %n(w,100) h %n(h,50) %d(color," + cols + ")"],
          code="gfx.fill_rect({x}, {y}, {w}, {h}, {color})", imports=gfx_imp)
     sp.B("zeno_draw_rect", "zeno_gfx", "stack",
-         f"draw rect x %n(x,10) y %n(y,40) w %n(w,100) h %n(h,50) color %d(color,gfx.WHITE|{cols})",
+         ["draw rect x %n(x,10) y %n(y,40)", "w %n(w,100) h %n(h,50) %d(color,gfx.WHITE|" + cols + ")"],
          code="gfx.draw_rect({x}, {y}, {w}, {h}, {color})", imports=gfx_imp)
     sp.B("zeno_round_rect", "zeno_gfx", "stack",
-         f"round rect x %n(x,10) y %n(y,40) w %n(w,120) h %n(h,40) r %n(r,8) color %d(color,{cols})",
+         ["round rect x %n(x,10) y %n(y,40)", "w %n(w,120) h %n(h,40) r %n(r,8) %d(color," + cols + ")"],
          code="gfx.draw_rounded_rect({x}, {y}, {w}, {h}, {r}, {color}, True)", imports=gfx_imp)
     sp.B("zeno_fill_circle", "zeno_gfx", "stack",
-         f"fill circle x %n(x,100) y %n(y,100) r %n(r,20) color %d(color,gfx.ACCENT_GREEN|{cols})",
+         ["fill circle x %n(x,100) y %n(y,100)", "r %n(r,20) %d(color,gfx.ACCENT_GREEN|" + cols + ")"],
          code="gfx.fill_circle({x}, {y}, {r}, {color})", imports=gfx_imp)
     sp.B("zeno_draw_text", "zeno_gfx", "stack",
-         f"draw text %s(text,Hello Zeno) at x %n(x,20) y %n(y,50) color %d(color,gfx.WHITE|{cols})",
+         ["draw text %s(text,Hello Zeno)", "x %n(x,20) y %n(y,50) %d(color,gfx.WHITE|" + cols + ")"],
          code="gfx.draw_text({x}, {y}, {text}, {color})", imports=gfx_imp)
     sp.B("zeno_draw_line", "zeno_gfx", "stack",
-         f"draw line x0 %n(x0,0) y0 %n(y0,0) x1 %n(x1,100) y1 %n(y1,100) color %d(color,gfx.WHITE|{cols})",
+         ["draw line x0 %n(x0,0) y0 %n(y0,0)", "x1 %n(x1,100) y1 %n(y1,100) %d(color,gfx.WHITE|" + cols + ")"],
          code="gfx.draw_line({x0}, {y0}, {x1}, {y1}, {color})", imports=gfx_imp)
     sp.B("zeno_sleep_ms", "zeno_gfx", "stack",
          "wait %n(ms,100) ms",
@@ -137,8 +137,10 @@ class BlocksEditorPanel(ttk.Frame):
         # Main PanedWindow: Categories+Palette (left) | Workspace (center) | Live Python (right)
         paned = ttk.Panedwindow(self, orient="horizontal")
         paned.grid(row=1, column=0, sticky="nsew")
+        self._paned = paned
+        self._sashes_done = False
 
-        left = tk.Frame(paned, bg=sp.UI["panel"])
+        left = tk.Frame(paned, bg=sp.UI["panel"], width=420)
         self.categories = sp.CategoryStrip(left, self)
         self.categories.pack(side="left", fill="y")
         self.palette = sp.PaletteView(left, self)
@@ -151,13 +153,32 @@ class BlocksEditorPanel(ttk.Frame):
         self.workspace.set_file(self.project.files[0])
         paned.add(center, weight=3)
 
-        right = ttk.Frame(paned, width=340)
+        right = ttk.Frame(paned, width=350)
         self.code_pane = sp.CodePane(right, self)
         self.code_pane.pack(fill="both", expand=True)
         paned.add(right, weight=1)
 
+        self.bind("<Map>", lambda _e: self.after(60, self._init_sashes))
+        self.after(120, self._init_sashes)
+
         self.palette.rebuild()
         self._update_preview()
+
+    def _init_sashes(self):
+        if getattr(self, "_sashes_done", False):
+            return
+        try:
+            self.update_idletasks()
+            w = self._paned.winfo_width()
+            if w < 500:
+                return
+            left_w = min(430, max(360, int(w * 0.30)))
+            right_w = min(380, max(300, int(w * 0.25)))
+            self._paned.sashpos(0, left_w)
+            self._paned.sashpos(1, w - right_w)
+            self._sashes_done = True
+        except Exception:
+            pass
 
     # ── Host interface expected by ScratchPy widgets ───────────────────────
     def animations_on(self) -> bool:

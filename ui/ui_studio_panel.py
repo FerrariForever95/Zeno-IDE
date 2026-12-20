@@ -1211,7 +1211,11 @@ class UIStudioPanel(ttk.Frame):
         self._syncing_project = True
         try:
             self._set_scripter_mode(True)
-            if parsed.get("app_name"):
+            self.logo_bmp_bytes = self.app_project.logo_bytes
+            self.logo_filename = self.app_project.logo_filename
+            if self.app_project.app_name and self.app_project.app_name != "MyZenoApp":
+                self.app_name_var.set(self.app_project.app_name)
+            elif parsed.get("app_name"):
                 self.app_name_var.set(parsed["app_name"])
             if parsed.get("app_author"):
                 self.app_author_var.set(parsed["app_author"])

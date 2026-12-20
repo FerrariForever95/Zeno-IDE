@@ -408,13 +408,34 @@ class PythonScripterPanel(ttk.Frame):
             if dev_path and "/" in dev_path and self.device.is_connected():
                 dev_dir = dev_path.rsplit("/", 1)[0] or "/"
                 if dev_dir != "/" and getattr(self, "_loaded_app_dir", None) != dev_dir:
-                    self._open_device_app_folder(dev_dir, code_override=code_txt, py_path_override=dev_path)
-                    return
+                    if messagebox.askyesno(
+                        "Confirm App Directory",
+                        f"Load metadata.txt & logo from directory:\n{dev_dir}?\n\n"
+                        "Choose 'No' to select another folder.",
+                        parent=self,
+                    ):
+                        self._open_device_app_folder(dev_dir, code_override=code_txt, py_path_override=dev_path)
+                        return
+                    chosen = ask_directory(parent=self, title="Select App Directory")
+                    if chosen:
+                        self._load_local_folder_meta_and_logo(Path(chosen))
+                        self._loaded_app_dir = chosen
             elif active.file_path:
                 local_dir = active.file_path.parent
                 if getattr(self, "_loaded_app_dir", None) != str(local_dir):
-                    self._load_local_folder_meta_and_logo(local_dir)
-                    self._loaded_app_dir = str(local_dir)
+                    if messagebox.askyesno(
+                        "Confirm App Directory",
+                        f"Load metadata.txt & logo from directory:\n{local_dir}?\n\n"
+                        "Choose 'No' to select another folder.",
+                        parent=self,
+                    ):
+                        self._load_local_folder_meta_and_logo(local_dir)
+                        self._loaded_app_dir = str(local_dir)
+                    else:
+                        chosen = ask_directory(parent=self, title="Select App Directory", initialdir=str(local_dir))
+                        if chosen:
+                            self._load_local_folder_meta_and_logo(Path(chosen))
+                            self._loaded_app_dir = chosen
             if active not in self._project_tab_kind:
                 self.app_project.script_code = code_txt
         self.app_project.notify("scripter")

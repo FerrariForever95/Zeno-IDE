@@ -373,21 +373,38 @@ class PythonScripterPanel(ttk.Frame):
             if content_override is not None
             else (self.app_project.script_code if kind == "script" else self.app_project.get_metadata_text())
         )
-        for tab, tkind in list(self._project_tab_kind.items()):
-            if tkind == kind and tab in self.editor._tabs:
+        loaded_dir = getattr(self, "_loaded_app_dir", None)
+        for tab in list(self.editor._tabs):
+            rpath = self._remote_by_tab.get(tab, "")
+            fpath = Path(tab.file_path) if tab.file_path else None
+            ctitle = getattr(tab, "_custom_title", None) or ""
+            tkind = self._project_tab_kind.get(tab)
+
+            same_remote = bool(rpath and rpath.rsplit("/", 1)[-1] == title and (not loaded_dir or rpath.startswith(loaded_dir.rstrip("/") + "/")))
+            same_local = bool(fpath and fpath.name == title and (not loaded_dir or str(fpath.parent) == loaded_dir))
+            same_custom = bool(ctitle in (title, f"[dev] {title}"))
+            same_kind = bool(tkind == kind and (ctitle == title or (fpath and fpath.name == title) or (rpath and rpath.rsplit("/", 1)[-1] == title)))
+
+            if same_remote or same_local or same_custom or same_kind:
                 self.editor.notebook_left.select(tab)
-                if content_override is not None or not tab.is_dirty():
+                self._project_tab_kind[tab] = kind
+                if kind == "script":
+                    self._synced_tab = tab
+                if content_override is not None:
                     tab.text.delete("1.0", "end")
                     tab.text.insert("1.0", content)
                     tab.text.edit_modified(False)
                     tab._set_dirty(False)
                     tab._highlight()
+                self.console.append(f"[scripter] '{title}' is already opened — switched to existing tab.", "INFO")
                 return
 
         self.editor.open_generated_code(title, content)
         tab = self.editor._get_active_tab()
         if tab is not None:
             self._project_tab_kind[tab] = kind
+            if kind == "script":
+                self._synced_tab = tab
 
     def _sync_script_to_studio(self):
         """Push edited <AppName>.py & metadata.txt from Python Scripter back to UI Studio."""
@@ -1134,7 +1151,11 @@ class PythonScripterPanel(ttk.Frame):
         elif is_image_filename(p.name):
             self._open_local_image(p)
         else:
-            self.editor.open_file(p)
+            self._open_local_in_editor(p)
+
+    def _open_local_in_editor(self, p: Path):
+        if self.editor.open_file(p) is False:
+            self.console.append(f"[scripter] '{p.name}' is already opened (skipped).", "INFO")
 
     def _on_local_right_click(self, event):
         iid = self.local_tree.identify_row(event.y)
@@ -1148,7 +1169,7 @@ class PythonScripterPanel(ttk.Frame):
         )
         menu = tk.Menu(self, tearoff=0)
         if p and p.is_file():
-            menu.add_command(label="Open in Editor", command=lambda: self.editor.open_file(p))
+            menu.add_command(label="Open in Editor", command=lambda: self._open_local_in_editor(p))
             menu.add_command(
                 label=f"Upload to {dev_dir}",
                 command=lambda: self._upload_single_local_file(p, dev_dir),
@@ -1408,7 +1429,7 @@ class PythonScripterPanel(ttk.Frame):
             if is_image_filename(p.name):
                 self._open_local_image(p)
             else:
-                self.editor.open_file(p)
+                self._open_local_in_editor(p)
 
     def _apply_viewer_logo(self, bmp_bytes: bytes, filename: str):
         self.app_project.logo_bytes = bmp_bytes
@@ -1533,6 +1554,7 @@ class PythonScripterPanel(ttk.Frame):
         for tab, rpath in list(self._remote_by_tab.items()):
             if rpath == remote_path and tab in self.editor._tabs:
                 self.editor.notebook_left.select(tab)
+                self.console.append(f"[scripter] '{remote_path}' is already opened (skipped).", "INFO")
                 return
 
         def fetch():

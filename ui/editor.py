@@ -369,12 +369,13 @@ class EditorPanel(ttk.Frame):
                     for nb in (self.notebook_left, self.notebook_right):
                         if nb and str(tab) in nb.tabs():
                             nb.select(tab)
-                            return
+                            return False
         target_nb = self._active_notebook()
         tab = EditorTab(target_nb, file_path=p, on_modified=self._on_tab_modified)
         target_nb.add(tab, text=tab.display_name())
         target_nb.select(tab)
         self._tabs.append(tab)
+        return True
 
     def has_unsaved_changes(self) -> bool:
         return any(tab.is_dirty() for tab in self._tabs)

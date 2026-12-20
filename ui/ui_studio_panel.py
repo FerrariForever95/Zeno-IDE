@@ -362,7 +362,7 @@ class UIStudioPanel(ttk.Frame):
         self._render_app_tabs()
         if self.app_project is not None:
             self.app_project.add_listener(
-                lambda src: self.refresh_from_project() if src not in ("studio", "studio_tab") else None
+                lambda src: self.refresh_from_project() if src not in ("studio", "studio_tab", "scripter_open") else None
             )
 
     @property

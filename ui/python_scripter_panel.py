@@ -461,7 +461,7 @@ class PythonScripterPanel(ttk.Frame):
                 self.app_project.script_code = code_txt
                 self._project_tab_kind[active] = "script"
                 self._synced_tab = active
-        self.app_project.notify("scripter")
+        self.app_project.notify("scripter_open")
         if self.on_sync_to_studio:
             self.on_sync_to_studio()
         self.console.append("[scripter] Synced script & metadata to UI Studio.", "INFO")
@@ -551,7 +551,7 @@ class PythonScripterPanel(ttk.Frame):
                 if self._synced_tab is not None:
                     self._project_tab_kind[self._synced_tab] = "script"
 
-            self.app_project.notify("scripter")
+            self.app_project.notify("scripter_open")
             self._refresh_app_project_tree()
             if self.on_sync_to_studio:
                 self.on_sync_to_studio()
@@ -636,7 +636,7 @@ class PythonScripterPanel(ttk.Frame):
         meta_path = folder / "metadata.txt"
         if meta_path.is_file():
             try:
-                self.app_project.parse_metadata_text(meta_path.read_text(errors="replace"), source="scripter")
+                self.app_project.parse_metadata_text(meta_path.read_text(errors="replace"), source="scripter_open")
             except Exception:
                 pass
 
@@ -691,7 +691,7 @@ class PythonScripterPanel(ttk.Frame):
             self._project_tab_kind[self._synced_tab] = "script"
         self.app_project.script_code = py_path.read_text(errors="replace")
         self._cache_current_app(str(folder), is_device=False, py_path=str(py_path))
-        self.app_project.notify("scripter")
+        self.app_project.notify("scripter_open")
         self._refresh_app_project_tree()
         if self.on_sync_to_studio:
             self.on_sync_to_studio()
@@ -775,7 +775,7 @@ class PythonScripterPanel(ttk.Frame):
                 from core.app_builder import generate_default_logo_bmp
                 self.app_project.logo_bytes = generate_default_logo_bmp(self.app_project.app_name)
             if res["meta_txt"]:
-                self.app_project.parse_metadata_text(res["meta_txt"], source="scripter")
+                self.app_project.parse_metadata_text(res["meta_txt"], source="scripter_open")
             self.app_project.script_code = res["py_text"]
 
             if res["meta_txt"]:
@@ -812,7 +812,7 @@ class PythonScripterPanel(ttk.Frame):
                 self._synced_tab = tab
 
             self._cache_current_app(remote_dir, is_device=True, py_path=res["py_path"])
-            self.app_project.notify("scripter")
+            self.app_project.notify("scripter_open")
             self._refresh_app_project_tree()
             if self.on_sync_to_studio:
                 self.on_sync_to_studio()

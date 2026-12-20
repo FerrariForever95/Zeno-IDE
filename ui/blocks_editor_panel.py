@@ -6,6 +6,7 @@ Zeno OS IDE with Zeno OS Graphics.py and UI Studio component blocks.
 """
 
 import json
+import sys
 import tkinter as tk
 from tkinter import ttk, messagebox, simpledialog
 from typing import Callable, Optional
@@ -89,7 +90,6 @@ class BlocksEditorPanel(ttk.Frame):
         self.ui = sp.UI
         self.undo_stack: list[str] = []
         self.console = None
-        self.interpreter = None
         self._preview_job: Optional[str] = None
         self._zeno_ui_spec_ids: list[str] = []
 
@@ -182,16 +182,19 @@ class BlocksEditorPanel(ttk.Frame):
 
     # ── Host interface expected by ScratchPy widgets ───────────────────────
     def animations_on(self) -> bool:
-        return False
+        return True
+
+    def interpreter(self) -> str:
+        return sys.executable
 
     def status(self, msg: str):
         self._status_var.set(msg)
 
-    def over_palette(self, x_root: int) -> bool:
+    def over_palette(self, xr: int, yr: int = 0) -> bool:
         try:
             px = self.palette.winfo_rootx()
             pw = self.palette.winfo_width()
-            return px <= x_root <= px + pw
+            return px <= xr <= px + pw
         except Exception:
             return False
 

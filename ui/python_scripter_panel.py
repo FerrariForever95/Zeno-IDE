@@ -402,8 +402,21 @@ class PythonScripterPanel(ttk.Frame):
         # Also if active tab isn't tagged yet but is a .py tab, sync its text
         active = self.editor._get_active_tab()
         self._synced_tab = active
-        if active is not None and active not in self._project_tab_kind:
-            self.app_project.script_code = active.text.get("1.0", "end-1c")
+        if active is not None:
+            code_txt = active.text.get("1.0", "end-1c")
+            dev_path = self._remote_by_tab.get(active)
+            if dev_path and "/" in dev_path and self.device.is_connected():
+                dev_dir = dev_path.rsplit("/", 1)[0] or "/"
+                if dev_dir != "/" and getattr(self, "_loaded_app_dir", None) != dev_dir:
+                    self._open_device_app_folder(dev_dir, code_override=code_txt, py_path_override=dev_path)
+                    return
+            elif active.file_path:
+                local_dir = active.file_path.parent
+                if getattr(self, "_loaded_app_dir", None) != str(local_dir):
+                    self._load_local_folder_meta_and_logo(local_dir)
+                    self._loaded_app_dir = str(local_dir)
+            if active not in self._project_tab_kind:
+                self.app_project.script_code = code_txt
         self.app_project.notify("scripter")
         if self.on_sync_to_studio:
             self.on_sync_to_studio()
@@ -475,9 +488,7 @@ class PythonScripterPanel(ttk.Frame):
         except Exception as e:
             messagebox.showerror("Save App Failed", str(e), parent=self)
 
-    def _open_local_app_folder(self, folder: Path):
-        if not folder.is_dir():
-            return
+    def _load_local_folder_meta_and_logo(self, folder: Path):
         self.app_project.app_name = folder.name
         self.app_project.logo_filename = "logo.bmp"
         self.app_project.logo_bytes = None
@@ -494,6 +505,9 @@ class PythonScripterPanel(ttk.Frame):
             cand = folder / fallback
             if cand not in logo_candidates:
                 logo_candidates.append(cand)
+        for p in sorted(folder.iterdir()):
+            if p.is_file() and is_image_filename(p.name) and p not in logo_candidates:
+                logo_candidates.append(p)
         for lp in logo_candidates:
             if lp.is_file():
                 try:
@@ -505,6 +519,12 @@ class PythonScripterPanel(ttk.Frame):
         if self.app_project.logo_bytes is None:
             from core.app_builder import generate_default_logo_bmp
             self.app_project.logo_bytes = generate_default_logo_bmp(self.app_project.app_name)
+
+    def _open_local_app_folder(self, folder: Path):
+        if not folder.is_dir():
+            return
+        self._loaded_app_dir = str(folder)
+        self._load_local_folder_meta_and_logo(folder)
 
         py_candidates = [
             folder / f"{self.app_project.app_name}.py",
@@ -530,7 +550,7 @@ class PythonScripterPanel(ttk.Frame):
             "INFO",
         )
 
-    def _open_device_app_folder(self, remote_dir: str):
+    def _open_device_app_folder(self, remote_dir: str, code_override: Optional[str] = None, py_path_override: Optional[str] = None):
         if not self.device.is_connected():
             messagebox.showwarning("Device", "Connect to a MicroPython device first.")
             return
@@ -567,28 +587,36 @@ class PythonScripterPanel(ttk.Frame):
                 if "=" in line and line.split("=", 1)[0].strip().lower() == "name":
                     app_name = line.split("=", 1)[1].strip() or folder_name
 
-            py_entry = None
-            for cand in (f"{app_name}.py", f"{folder_name}.py"):
-                if cand in by_name:
-                    py_entry = by_name[cand]
-                    break
-            if py_entry is None:
-                py_entry = next((e for e in entries if not e.is_dir and e.name.endswith(".py")), None)
-            if py_entry is None:
-                raise RuntimeError(f"No .py file found in {remote_dir}")
+            if code_override is not None and py_path_override:
+                py_path = py_path_override
+                py_name = py_path_override.rsplit("/", 1)[-1]
+                py_text = code_override
+            else:
+                py_entry = None
+                for cand in (f"{app_name}.py", f"{folder_name}.py"):
+                    if cand in by_name:
+                        py_entry = by_name[cand]
+                        break
+                if py_entry is None:
+                    py_entry = next((e for e in entries if not e.is_dir and e.name.endswith(".py")), None)
+                if py_entry is None:
+                    raise RuntimeError(f"No .py file found in {remote_dir}")
+                py_path = py_entry.path
+                py_name = py_entry.name
+                py_text = self.device.read_file(py_entry.path).decode("utf-8", errors="replace")
 
-            py_text = self.device.read_file(py_entry.path).decode("utf-8", errors="replace")
             return {
                 "folder_name": folder_name,
                 "meta_txt": meta_txt,
                 "logo_name": logo_name,
                 "logo_bytes": logo_bytes,
-                "py_path": py_entry.path,
-                "py_name": py_entry.name,
+                "py_path": py_path,
+                "py_name": py_name,
                 "py_text": py_text,
             }
 
         def show(res: dict):
+            self._loaded_app_dir = remote_dir
             self.app_project.app_name = res["folder_name"]
             self.app_project.logo_filename = res["logo_name"]
             if res["logo_bytes"]:

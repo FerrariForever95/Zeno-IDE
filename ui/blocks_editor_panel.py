@@ -30,34 +30,55 @@ def _register_zeno_blocks():
         return
 
     gfx_imp = ("import Graphics as gfx",)
-    cols = "gfx.ACCENT_BLUE|gfx.ACCENT_GREEN|gfx.ACCENT_RED|gfx.WHITE|gfx.BLACK|gfx.ACCENT_ORANGE|gfx.ACCENT_YELLOW|gfx.ACCENT_PURPLE"
+    color_map = {
+        "color": {
+            "blue": "gfx.ACCENT_BLUE",
+            "green": "gfx.ACCENT_GREEN",
+            "red": "gfx.ACCENT_RED",
+            "white": "gfx.WHITE",
+            "black": "gfx.BLACK",
+            "orange": "gfx.ACCENT_ORANGE",
+            "yellow": "gfx.ACCENT_YELLOW",
+            "purple": "gfx.ACCENT_PURPLE",
+        }
+    }
+    cols = "blue|green|red|white|black|orange|yellow|purple"
+    cols_white = "white|blue|green|red|black|orange|yellow|purple"
+    cols_green = "green|blue|red|white|black|orange|yellow|purple"
+
     sp.B("zeno_clear", "zeno_gfx", "stack", "clear screen",
          code="gfx.clear()", imports=gfx_imp,
          tip="Clear the LCD screen to the active theme background.")
     sp.B("zeno_fill_rect", "zeno_gfx", "stack",
-         ["fill rect x %n(x,10) y %n(y,40)", "w %n(w,100) h %n(h,50) %d(color," + cols + ")"],
-         code="gfx.fill_rect({x}, {y}, {w}, {h}, {color})", imports=gfx_imp)
+         f"fill rect %n(x,10) %n(y,40) %n(w,100) %n(h,50) %d(color,{cols})",
+         code="gfx.fill_rect({x}, {y}, {w}, {h}, {color})", imports=gfx_imp, maps=color_map)
     sp.B("zeno_draw_rect", "zeno_gfx", "stack",
-         ["draw rect x %n(x,10) y %n(y,40)", "w %n(w,100) h %n(h,50) %d(color,gfx.WHITE|" + cols + ")"],
-         code="gfx.draw_rect({x}, {y}, {w}, {h}, {color})", imports=gfx_imp)
+         f"rect %n(x,10) %n(y,40) %n(w,100) %n(h,50) %d(color,{cols_white})",
+         code="gfx.draw_rect({x}, {y}, {w}, {h}, {color})", imports=gfx_imp, maps=color_map)
     sp.B("zeno_round_rect", "zeno_gfx", "stack",
-         ["round rect x %n(x,10) y %n(y,40)", "w %n(w,120) h %n(h,40) r %n(r,8) %d(color," + cols + ")"],
-         code="gfx.draw_rounded_rect({x}, {y}, {w}, {h}, {r}, {color}, True)", imports=gfx_imp)
+         f"rrect %n(x,10) %n(y,40) %n(w,90) %n(h,40) %n(r,8) %d(color,{cols})",
+         code="gfx.draw_rounded_rect({x}, {y}, {w}, {h}, {r}, {color}, True)", imports=gfx_imp, maps=color_map)
     sp.B("zeno_fill_circle", "zeno_gfx", "stack",
-         ["fill circle x %n(x,100) y %n(y,100)", "r %n(r,20) %d(color,gfx.ACCENT_GREEN|" + cols + ")"],
-         code="gfx.fill_circle({x}, {y}, {r}, {color})", imports=gfx_imp)
+         f"circle %n(x,100) %n(y,100) r %n(r,20) %d(color,{cols_green})",
+         code="gfx.fill_circle({x}, {y}, {r}, {color})", imports=gfx_imp, maps=color_map)
     sp.B("zeno_draw_text", "zeno_gfx", "stack",
-         ["draw text %s(text,Hello Zeno)", "x %n(x,20) y %n(y,50) %d(color,gfx.WHITE|" + cols + ")"],
-         code="gfx.draw_text({x}, {y}, {text}, {color})", imports=gfx_imp)
+         f"text %s(text,Hello) at %n(x,20) %n(y,50) %d(color,{cols_white})",
+         code="gfx.draw_text({x}, {y}, {text}, {color})", imports=gfx_imp, maps=color_map)
     sp.B("zeno_draw_line", "zeno_gfx", "stack",
-         ["draw line x0 %n(x0,0) y0 %n(y0,0)", "x1 %n(x1,100) y1 %n(y1,100) %d(color,gfx.WHITE|" + cols + ")"],
-         code="gfx.draw_line({x0}, {y0}, {x1}, {y1}, {color})", imports=gfx_imp)
+         f"line %n(x0,0) %n(y0,0) to %n(x1,100) %n(y1,100) %d(color,{cols_white})",
+         code="gfx.draw_line({x0}, {y0}, {x1}, {y1}, {color})", imports=gfx_imp, maps=color_map)
     sp.B("zeno_sleep_ms", "zeno_gfx", "stack",
          "wait %n(ms,100) ms",
          code="time.sleep_ms(int({ms}))", imports=("import time",))
     sp.B("zeno_color565", "zeno_gfx", "reporter",
          "rgb(%n(r,255), %n(g,0), %n(b,0))",
          code="gfx.color565(int({r}), int({g}), int({b}))", imports=gfx_imp)
+
+    if "zeno_call_fn" not in sp.SPECS:
+        sp.B("zeno_call_fn", "functions", "stack",
+             "call %r(fn,my_func) ()",
+             code="{fn}()",
+             tip="Call a function by name instead of main().")
 
 
 def _safe_ident(name: str, fallback: str = "widget") -> str:
@@ -87,7 +108,6 @@ class BlocksEditorPanel(ttk.Frame):
         self.project = sp.Project()
         self.renderer = sp.Renderer(self.project)
         self.anim = sp.Animator(self)
-        self.ui = sp.UI
         self.undo_stack: list[str] = []
         self.console = None
         self._preview_job: Optional[str] = None
@@ -110,6 +130,7 @@ class BlocksEditorPanel(ttk.Frame):
         ).pack(side="left", padx=(0, 10))
 
         ttk.Button(bar, text="Sync UI Components", command=self._handle_sync).pack(side="left", padx=2)
+        ttk.Button(bar, text="+ Make Function", command=self.make_function).pack(side="left", padx=2)
         ttk.Button(bar, text="Undo", command=self.undo).pack(side="left", padx=2)
         ttk.Button(bar, text="Clean Up", command=lambda: self.workspace.cleanup()).pack(side="left", padx=2)
         ttk.Button(bar, text="−", width=3, command=lambda: self._zoom(-0.1)).pack(side="left", padx=(6, 1))
@@ -181,6 +202,9 @@ class BlocksEditorPanel(ttk.Frame):
             pass
 
     # ── Host interface expected by ScratchPy widgets ───────────────────────
+    def ui(self, fn):
+        self.after(0, fn)
+
     def animations_on(self) -> bool:
         return True
 

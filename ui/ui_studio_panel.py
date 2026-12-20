@@ -419,7 +419,7 @@ class UIStudioPanel(ttk.Frame):
             command=lambda: self.new_app(ask_confirm=False),
         ).pack(side="left", padx=(4, 0))
 
-    def _save_current_session(self):
+    def _save_current_session(self, sync_scripter_code: bool = True):
         sess = self._sessions.get(self._active_session_id)
         if not sess:
             return
@@ -433,9 +433,10 @@ class UIStudioPanel(ttk.Frame):
         sess.screens = self.screens
         sess.current_screen_name = self.current_screen_name
         sess.scripter_mode = self._scripter_mode
-        sess.script_code = (
-            self.app_project.script_code if self._scripter_mode else self.generate_code()
-        )
+        if sync_scripter_code:
+            sess.script_code = (
+                self.app_project.script_code if self._scripter_mode else self.generate_code()
+            )
         sess.undo_stack = self._undo_stack
         sess.redo_stack = self._redo_stack
         sess.counter_by_type = self._counter_by_type
@@ -1510,21 +1511,27 @@ class UIStudioPanel(ttk.Frame):
             )
             return
         target_name = self.app_project.app_name or parsed.get("app_name") or "App"
+        active_sess = self._sessions.get(self._active_session_id)
         existing_sid = next(
             (sid for sid, s in self._sessions.items() if s.app_name == target_name and s.scripter_mode),
             None,
         )
         if existing_sid and existing_sid != self._active_session_id:
-            self._save_current_session()
+            self._save_current_session(sync_scripter_code=False)
             self._active_session_id = existing_sid
-        elif not self._scripter_mode and (
-            len(self.screens) > 1 or any(s.widgets for s in self.screens.values())
+        elif not existing_sid and (
+            len(self.screens) > 1
+            or any(s.widgets for s in self.screens.values())
+            or (self._scripter_mode and active_sess and active_sess.app_name != target_name)
         ):
-            self._save_current_session()
+            self._save_current_session(sync_scripter_code=False)
             self._session_seq += 1
             sid = f"app_{self._session_seq}"
             self._sessions[sid] = _StudioAppSession(session_id=sid, app_name=target_name, scripter_mode=True)
             self._active_session_id = sid
+        elif active_sess is not None:
+            active_sess.app_name = target_name
+            active_sess.scripter_mode = True
 
         self._syncing_project = True
         try:
@@ -1535,11 +1542,18 @@ class UIStudioPanel(ttk.Frame):
                 self.app_name_var.set(self.app_project.app_name)
             elif parsed.get("app_name"):
                 self.app_name_var.set(parsed["app_name"])
-            if parsed.get("app_author"):
+            if self.app_project.author and self.app_project.author != "ZenoDev":
+                self.app_author_var.set(self.app_project.author)
+            elif parsed.get("app_author"):
                 self.app_author_var.set(parsed["app_author"])
-            if parsed.get("app_version"):
+            if self.app_project.version and self.app_project.version != "1.0.0":
+                self.app_version_var.set(self.app_project.version)
+            elif parsed.get("app_version"):
                 self.app_version_var.set(parsed["app_version"])
-            self.screens.clear()
+            self.screens = {}
+            self._undo_stack = []
+            self._redo_stack = []
+            self._counter_by_type = {}
             for sdata in parsed["screens"]:
                 widgets = [StudioWidget(**wd) for wd in sdata.get("widgets", [])]
                 sname = sdata["name"]

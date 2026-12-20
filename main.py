@@ -636,7 +636,9 @@ class ZenoIDE(tk.Tk):
 
     def _new_active(self):
         if self._active_level == "studio":
-            self.ui_studio_panel._new_screen()
+            if hasattr(self, "python_scripter_panel"):
+                self.python_scripter_panel._loaded_app_dir = None
+            self.ui_studio_panel.new_app()
         elif self._active_level == "scripter":
             self.python_scripter_panel._new_script()
         else:

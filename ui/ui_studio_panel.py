@@ -1000,6 +1000,57 @@ class UIStudioPanel(ttk.Frame):
         self._redraw_canvas()
         self._refresh_code_preview()
 
+    def new_app(self, ask_confirm: bool = True):
+        """Reset UI Studio to a fresh default Zeno OS application (Ctrl+N)."""
+        has_content = bool(
+            len(self.screens) > 1
+            or any(s.widgets for s in self.screens.values())
+            or self._scripter_mode
+        )
+        if ask_confirm and has_content:
+            if not messagebox.askyesno(
+                "New Application",
+                "Start a new default application in UI Studio?\n\nUnsaved UI changes will be replaced.",
+                parent=self,
+            ):
+                return
+
+        from core.app_builder import DEFAULT_PERMISSIONS, generate_default_logo_bmp
+        self._set_scripter_mode(False)
+        self._syncing_project = True
+        try:
+            self.app_name_var.set("MyZenoApp")
+            self.app_author_var.set("ZenoDev")
+            self.app_version_var.set("1.0.0")
+            self.logo_filename = "logo.bmp"
+            self.logo_bmp_bytes = generate_default_logo_bmp("MyZenoApp")
+            self.app_project.app_name = "MyZenoApp"
+            self.app_project.author = "ZenoDev"
+            self.app_project.version = "1.0.0"
+            self.app_project.permissions = DEFAULT_PERMISSIONS
+            self.app_project.logo_filename = "logo.bmp"
+            self.app_project.logo_bytes = self.logo_bmp_bytes
+
+            self.screens = {"Screen1": StudioScreen(name="Screen1", title="Screen 1")}
+            self.current_screen_name = "Screen1"
+            self.screen_var.set("Screen1")
+            self.screen_combo["values"] = ["Screen1"]
+            self._load_screen_meta(self.screens["Screen1"])
+            self.selected = None
+            self._counter_by_type.clear()
+            self._undo_stack.clear()
+            self._redo_stack.clear()
+            if hasattr(self, "_app_switch_var"):
+                self._app_switch_var.set("")
+            self._populate_inspector()
+            self._refresh_elements_tree()
+            self._sync_blocks_palette()
+            self._on_orientation_change()
+            self._refresh_project_explorer()
+        finally:
+            self._syncing_project = False
+        self._sync_to_project()
+
     # ── Screen Management & Startup Greeting ──────────────────────────────
     def show_startup_dialog(self):
         """Greet the user on IDE launch to name the app and start with Screen1."""
@@ -1155,6 +1206,8 @@ class UIStudioPanel(ttk.Frame):
             self._proj_item_kind[sid] = ("screen", sname)
 
         # Update App Info & Logo thumbnail
+        if hasattr(self, "_app_switch_var") and app_name != "MyZenoApp":
+            self._app_switch_var.set(app_name)
         if hasattr(self, "_info_app_lbl"):
             self._info_app_lbl.configure(text=app_name)
         if hasattr(self, "_info_meta_lbl"):

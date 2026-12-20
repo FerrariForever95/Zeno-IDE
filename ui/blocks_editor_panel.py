@@ -54,6 +54,12 @@ class BlocksEditorPanel(ttk.Frame):
 
         ttk.Button(
             bar,
+            text="Delete Selected",
+            command=lambda: self.workspace.delete_selected(),
+        ).pack(side="left", padx=2)
+
+        ttk.Button(
+            bar,
             text="Clear Blocks",
             command=self._handle_clear,
         ).pack(side="left", padx=2)
@@ -73,17 +79,47 @@ class BlocksEditorPanel(ttk.Frame):
                 command=self.on_send_to_scripter,
             ).pack(side="right", padx=2)
 
-        # Main workspace: Palette (left) + Block Canvas (right)
+        # Main workspace: Palette (left) | Block Canvas (center) | Live Python (right)
         paned = ttk.Panedwindow(self, orient="horizontal")
         paned.grid(row=1, column=0, sticky="nsew")
 
         pal_frame = ttk.Frame(paned, width=300)
         ws_frame = ttk.Frame(paned)
+        code_frame = ttk.Frame(paned, width=320)
         paned.add(pal_frame, weight=0)
         paned.add(ws_frame, weight=1)
+        paned.add(code_frame, weight=0)
 
-        self.workspace = WorkspaceController(ws_frame)
+        code_frame.rowconfigure(1, weight=1)
+        code_frame.columnconfigure(0, weight=1)
+        ttk.Label(code_frame, text="Generated Python (Live)", font=("Segoe UI", 9, "bold")).grid(
+            row=0, column=0, sticky="w", padx=6, pady=(6, 2)
+        )
+        self.code_preview = tk.Text(
+            code_frame,
+            width=38,
+            bg="#15171c",
+            fg="#e6e9ef",
+            insertbackground="#e6e9ef",
+            font=("JetBrains Mono", 9),
+            relief="flat",
+            padx=8,
+            pady=8,
+        )
+        self.code_preview.grid(row=1, column=0, sticky="nsew", padx=4, pady=(0, 4))
+
+        self.workspace = WorkspaceController(ws_frame, on_graph_changed=self._refresh_code_preview)
         self.palette = PaletteController(pal_frame, self.workspace)
+        self._refresh_code_preview()
+
+    def _refresh_code_preview(self):
+        if not hasattr(self, "code_preview"):
+            return
+        code = self.get_generated_code() or "# Drag or click blocks from the left palette.\n# Double-click a block to edit its inputs."
+        self.code_preview.configure(state="normal")
+        self.code_preview.delete("1.0", "end")
+        self.code_preview.insert("1.0", code)
+        self.code_preview.configure(state="disabled")
 
     def _handle_sync(self):
         if self.on_sync_widgets:

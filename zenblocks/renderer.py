@@ -8,6 +8,7 @@ class BlockRenderer:
         self.item_ids = {} # block_id -> list of canvas item IDs
         self.canvas_to_block = {} # canvas_item -> block_id
         self.scale = 1.0
+        self.selected_id = None
         
     def draw_graph(self, graph):
         self.canvas.delete("all")
@@ -51,6 +52,8 @@ class BlockRenderer:
             "events": "#FFC107", "ui components": "#E91E63"
         }
         color = colors.get(cat, "#888888")
+        outline = "#FFD54F" if block.id == self.selected_id else "#333333"
+        outline_w = 3 if block.id == self.selected_id else 2
         items = []
         shape = b_def.shape
 
@@ -61,24 +64,24 @@ class BlockRenderer:
             items.append(self.canvas.create_oval(x, y, x+h, y+h, fill=color, outline=color))
             items.append(self.canvas.create_oval(x+w-h, y, x+w, y+h, fill=color, outline=color))
             items.append(self.canvas.create_rectangle(x+r, y, x+w-r, y+h, fill=color, outline=color, width=0))
-            items.append(self.canvas.create_line(x+r, y, x+w-r, y, fill="#333", width=2))
-            items.append(self.canvas.create_line(x+r, y+h, x+w-r, y+h, fill="#333", width=2))
+            items.append(self.canvas.create_line(x+r, y, x+w-r, y, fill=outline, width=outline_w))
+            items.append(self.canvas.create_line(x+r, y+h, x+w-r, y+h, fill=outline, width=outline_w))
         elif shape == "boolean":
             # Hexagon
             pts = [x+8*s, y, x+w-8*s, y, x+w, y+h/2, x+w-8*s, y+h, x+8*s, y+h, x, y+h/2]
-            items.append(self.canvas.create_polygon(*pts, fill=color, outline="#333", width=2))
+            items.append(self.canvas.create_polygon(*pts, fill=color, outline=outline, width=outline_w))
         elif shape == "control":
             hh = 34 * s
             fh = 10 * s
             ind = 18 * s
             pts = [x, y, x+w, y, x+w, y+hh, x+ind, y+hh, x+ind, y+h-fh, x+w, y+h-fh, x+w, y+h, x, y+h]
-            items.append(self.canvas.create_polygon(*pts, fill=color, outline="#333", width=2))
+            items.append(self.canvas.create_polygon(*pts, fill=color, outline=outline, width=outline_w))
         elif shape == "event":
-            # Rounded top
-            pts = [x+10*s, y, x+w, y, x+w, y+h, x, y+10*s]
-            items.append(self.canvas.create_polygon(*pts, fill=color, outline="#333", width=2))
+            # Rounded top hat
+            pts = [x, y+10*s, x+10*s, y, x+w, y, x+w, y+h, x, y+h]
+            items.append(self.canvas.create_polygon(*pts, fill=color, outline=outline, width=outline_w))
         else: # statement
-            items.append(self.canvas.create_rectangle(x, y, x+w, y+h, fill=color, outline="#333", width=2))
+            items.append(self.canvas.create_rectangle(x, y, x+w, y+h, fill=color, outline=outline, width=outline_w))
 
         # STEP 2: Connector Tabs (Puzzle / Value Tabs)
         def get_slot(tx, ty):
@@ -129,16 +132,22 @@ class BlockRenderer:
                         items.append(self.canvas.create_oval(cx+sw-sh, cy-sh/2, cx+sw, cy+sh/2, fill="#1a1a1a", outline="#444"))
                         items.append(self.canvas.create_rectangle(cx+cr, cy-sh/2, cx+sw-cr, cy+sh/2, fill="#1a1a1a", outline="#444", width=0))
                         continue
-                rad = 6 * s
-                items.append(self.canvas.create_oval(cx-rad, cy-rad, cx+rad, cy+rad, fill="#1a1a1a", outline="#444"))
+                rad = 11 * s
+                items.append(self.canvas.create_oval(cx-rad, cy-9*s, cx+rad, cy+9*s, fill="#ffffff", outline="#444"))
+                if not (graph and conn.name in block.inputs):
+                    val_txt = str(block.values.get(conn.name, "0"))[:6]
+                    items.append(self.canvas.create_text(cx, cy, text=val_txt, fill="#111111", font=("Segoe UI", max(7, int(8 * s))), anchor="center"))
             elif conn.kind == "boolean_input":
                 # Hex hole
-                bw, bh = max(22*s, sw), max(14*s, sh)
+                bw, bh = max(22*s, sw), max(16*s, sh)
                 pts = [cx+8*s, cy-bh/2, cx+bw-8*s, cy-bh/2, cx+bw, cy, cx+bw-8*s, cy+bh/2, cx+8*s, cy+bh/2, cx, cy]
                 items.append(self.canvas.create_polygon(*pts, fill="#1a1a1a", outline="#444"))
+                if not (graph and conn.name in block.inputs):
+                    val_txt = str(block.values.get(conn.name, "T"))[:4]
+                    items.append(self.canvas.create_text(cx + bw/2, cy, text=val_txt, fill="#bbbbbb", font=("Segoe UI", max(7, int(7 * s))), anchor="center"))
 
         # STEP 4: Labels
-        label_text = b_def.label or block.label
+        label_text = str(block.values.get("0", b_def.label or block.label)) if block.type == "math_number" else (b_def.label or block.label)
         font = ("Segoe UI", int(9 * s), "bold")
         
         is_math_op = cat == "math" and label_text in ["+", "-", "*", "/", "%"]
@@ -156,22 +165,6 @@ class BlockRenderer:
 
         self.item_ids[block.id] = items
         for i in items: self.canvas_to_block[i] = block.id
-
-        # Render layered children
-        if b_def.has_body:
-            for child_id in block.children:
-                curr = child_id
-                while curr:
-                    cb = graph.get_block(curr)
-                    if cb:
-                        self._draw_block(cb, graph)
-                        curr = cb.next
-                    else: break
-        for kin, bid in block.inputs.items():
-            cb = graph.get_block(bid)
-            if cb: self._draw_block(cb, graph)
-        if block.next and not block.parent: # Only auto-chain root level next
-             self._draw_block(graph.get_block(block.next), graph)
 
     def get_block_from_item(self, item_id):
         return self.canvas_to_block.get(item_id)

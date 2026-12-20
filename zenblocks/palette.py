@@ -117,7 +117,12 @@ class PaletteController:
         b = next((blk for blk in self.palette_blocks if blk.id == block_id), None)
         if not b: return
         
-        self.drag_data = {"type": b.type, "label": b.label}
+        self.drag_data = {
+            "type": b.type,
+            "label": b.label,
+            "start_x": event.x_root,
+            "start_y": event.y_root,
+        }
         
         # Create a tiny custom toplevel window as a drag ghost
         self.drag_window = tk.Toplevel(self.frame)
@@ -146,9 +151,16 @@ class PaletteController:
         wh = self.workspace.canvas.winfo_height()
         
         if wx <= event.x_root <= wx + ww and wy <= event.y_root <= wy + wh:
-            local_x = event.x_root - wx
-            local_y = event.y_root - wy
+            local_x = self.workspace.canvas.canvasx(event.x_root - wx)
+            local_y = self.workspace.canvas.canvasy(event.y_root - wy)
             new_b = Block(self.drag_data["type"], label=self.drag_data["label"])
-            self.workspace.add_block(new_b, local_x, local_y)
+            self.workspace.add_block(new_b, local_x, local_y, auto_snap=True)
+        elif (
+            abs(event.x_root - self.drag_data.get("start_x", event.x_root)) < 6
+            and abs(event.y_root - self.drag_data.get("start_y", event.y_root)) < 6
+        ):
+            n = len(self.workspace.graph.blocks)
+            new_b = Block(self.drag_data["type"], label=self.drag_data["label"])
+            self.workspace.add_block(new_b, 40 + (n % 5) * 20, 40 + (n % 6) * 44, auto_snap=False)
             
         self.drag_data = None

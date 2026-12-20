@@ -15,6 +15,7 @@ class Block:
         self.next: Optional[str] = None
         self.children: List[str] = []
         self.inputs: Dict[str, str] = {}
+        self.values: Dict[str, str] = {}
         self.position: Tuple[int, int] = (0, 0)
         self.size: Tuple[int, int] = (120, 36)
         self.connectors: List[Connector] = []

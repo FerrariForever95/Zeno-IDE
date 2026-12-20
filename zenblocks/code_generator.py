@@ -30,7 +30,7 @@ class CodeGenerator:
                     
         if needs_graphics:
             module_body.append(
-                ast.ImportFrom(module='Graphics', names=[ast.alias(name='Graphics', asname='gfx')], level=0)
+                ast.Import(names=[ast.alias(name='Graphics', asname='gfx')])
             )
         if needs_services:
             module_body.append(ast.Import(names=[ast.alias(name='services')]))
@@ -54,6 +54,14 @@ class CodeGenerator:
                 if func_ast:
                     module_body.extend(func_ast)
 
+        # 3. Top-level standalone statement / control chains
+        for b_id, block in graph.blocks.items():
+            b_def = block.definition
+            if b_def and block.parent is None and b_def.shape in ("statement", "control"):
+                chain_ast = CodeGenerator._generate_chain_ast(b_id, graph)
+                if chain_ast:
+                    module_body.extend(chain_ast)
+
         module = ast.Module(body=module_body, type_ignores=[])
         ast.fix_missing_locations(module)
         return ast.unparse(module)
@@ -64,17 +72,17 @@ class CodeGenerator:
         if not b_def:
             return []
 
-        # Resolve inputs
-        # Currently assuming inputs are ordered values or we use kwargs for formatting.
+        # Resolve inputs by slot index ("0", "1", ...)
         input_values = []
-        for inp_name, target_id in block.inputs.items():
-            val = CodeGenerator._resolve_value_ast(target_id, graph)
+        for i, inp_kind in enumerate(b_def.inputs):
+            key = str(i)
+            target_id = block.inputs.get(key)
+            if target_id:
+                val = CodeGenerator._resolve_value_ast(target_id, graph)
+            else:
+                default_lit = "True" if inp_kind == "boolean" else "0"
+                val = block.values.get(key, default_lit)
             input_values.append(val)
-            
-        kwargs = {}
-        # Fill defaults if missing
-        while len(input_values) < len(b_def.inputs):
-            input_values.append("None")
 
         template = b_def.code_template
         if not template:
@@ -149,20 +157,28 @@ class CodeGenerator:
             
         # Simplistic AST expression resolution via formatting template
         if b_def.shape in ["value", "boolean"]:
+            if block.type == "math_number":
+                return str(block.values.get("0", block.label or "0"))
             template = b_def.code_template
             if not template:
                 # Literal fallback
                 if block.type.startswith("logic_true"): return "True"
                 if block.type.startswith("logic_false"): return "False"
-                val = block.label
+                val = block.values.get("0", block.label)
                 if not val.isnumeric() and val not in ["True", "False"]:
                     val = f'"{val}"'
                 return val
-                
+
             inputs = []
-            for k, t_id in block.inputs.items():
-                inputs.append(CodeGenerator._resolve_value_ast(t_id, graph))
-                
+            for i, inp_kind in enumerate(b_def.inputs):
+                key = str(i)
+                t_id = block.inputs.get(key)
+                if t_id:
+                    inputs.append(CodeGenerator._resolve_value_ast(t_id, graph))
+                else:
+                    default_lit = "True" if inp_kind == "boolean" else "0"
+                    inputs.append(str(block.values.get(key, default_lit)))
+
             formatted = template
             for i, val in enumerate(inputs):
                 formatted = formatted.replace(f"{{{i}}}", str(val))

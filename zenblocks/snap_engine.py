@@ -1,7 +1,7 @@
 import math
 
 class SnapEngine:
-    THRESHOLD = 20
+    THRESHOLD = 28
 
     @staticmethod
     def distance(p1, p2):

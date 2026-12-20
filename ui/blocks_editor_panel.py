@@ -93,6 +93,14 @@ def _safe_ident(name: str, fallback: str = "widget") -> str:
     return cleaned
 
 
+class _BlocksConsoleStub:
+    def __init__(self, panel):
+        self._panel = panel
+
+    def write(self, _kind: str, text: str):
+        self._panel.status(text.strip())
+
+
 class BlocksEditorPanel(ttk.Frame):
     """ScratchPy Studio-backed visual block editor synced with Zeno OS IDE."""
 
@@ -114,7 +122,7 @@ class BlocksEditorPanel(ttk.Frame):
         self.renderer = sp.Renderer(self.project)
         self.anim = sp.Animator(self)
         self.undo_stack: list[str] = []
-        self.console = None
+        self.console = _BlocksConsoleStub(self)
         self._preview_job: Optional[str] = None
         self._zeno_ui_spec_ids: list[str] = []
 

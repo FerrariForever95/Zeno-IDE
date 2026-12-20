@@ -408,7 +408,10 @@ class PythonScripterPanel(ttk.Frame):
             cache = getattr(self, "_app_bundle_cache", {})
             if dev_path and "/" in dev_path and self.device.is_connected():
                 dev_dir = dev_path.rsplit("/", 1)[0] or "/"
-                if dev_dir != "/" and getattr(self, "_loaded_app_dir", None) != dev_dir:
+                if dev_dir != "/" and (
+                    getattr(self, "_loaded_app_dir", None) != dev_dir
+                    or self.app_project.app_name == "MyZenoApp"
+                ):
                     if dev_dir in cache:
                         self.switch_to_app(dev_dir, code_override=code_txt)
                         return
@@ -428,7 +431,7 @@ class PythonScripterPanel(ttk.Frame):
             elif active.file_path:
                 local_dir = active.file_path.parent
                 local_key = str(local_dir)
-                if getattr(self, "_loaded_app_dir", None) != local_key:
+                if getattr(self, "_loaded_app_dir", None) != local_key or self.app_project.app_name == "MyZenoApp":
                     if local_key in cache:
                         self.switch_to_app(local_key, code_override=code_txt)
                         return
@@ -638,8 +641,17 @@ class PythonScripterPanel(ttk.Frame):
             messagebox.showwarning("Open App", f"No .py file found in '{folder}'.", parent=self)
             return
 
+        meta_file = folder / "metadata.txt"
+        if meta_file.is_file():
+            self.editor.open_file(meta_file)
+            mtab = self.editor._get_active_tab()
+            if mtab is not None:
+                self._project_tab_kind[mtab] = "metadata"
+
         self.editor.open_file(py_path)
         self._synced_tab = self.editor._get_active_tab()
+        if self._synced_tab is not None:
+            self._project_tab_kind[self._synced_tab] = "script"
         self.app_project.script_code = py_path.read_text(errors="replace")
         self._cache_current_app(str(folder), is_device=False, py_path=str(py_path))
         self.app_project.notify("scripter")
@@ -729,6 +741,21 @@ class PythonScripterPanel(ttk.Frame):
                 self.app_project.parse_metadata_text(res["meta_txt"], source="scripter")
             self.app_project.script_code = res["py_text"]
 
+            if res["meta_txt"]:
+                meta_rpath = f"{remote_dir}/metadata.txt"
+                meta_tab = next(
+                    (t_obj for t_obj, rp in list(self._remote_by_tab.items()) if rp == meta_rpath and t_obj in self.editor._tabs),
+                    None,
+                )
+                if meta_tab is None:
+                    self.editor.open_generated_code("[dev] metadata.txt", res["meta_txt"])
+                    meta_tab = self.editor._get_active_tab()
+                if meta_tab is not None:
+                    meta_tab._dirty = False
+                    self.editor._on_tab_modified(meta_tab)
+                    self._remote_by_tab[meta_tab] = meta_rpath
+                    self._project_tab_kind[meta_tab] = "metadata"
+
             existing_tab = None
             for t_obj, rpath in list(self._remote_by_tab.items()):
                 if rpath == res["py_path"] and t_obj in self.editor._tabs:
@@ -744,6 +771,7 @@ class PythonScripterPanel(ttk.Frame):
                 tab._dirty = False
                 self.editor._on_tab_modified(tab)
                 self._remote_by_tab[tab] = res["py_path"]
+                self._project_tab_kind[tab] = "script"
                 self._synced_tab = tab
 
             self._cache_current_app(remote_dir, is_device=True, py_path=res["py_path"])

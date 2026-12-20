@@ -530,13 +530,8 @@ class UIStudioPanel(ttk.Frame):
         ttk.Button(bar, text="Logo...", command=self._open_logo_editor).pack(side="left", padx=(6, 2))
 
         ttk.Button(bar, text="Deploy to Device...", style="Accent.TButton", command=self._open_app_deploy).pack(side="right", padx=2)
-        ttk.Button(bar, text="Save App to Computer...", command=self._save_app_to_computer).pack(side="right", padx=2)
-        ttk.Button(bar, text="▶ Simulate", command=self._run_simulator).pack(side="right", padx=2)
         self._save_py_btn = ttk.Button(bar, text="Save .py...", command=self._save_to_repo)
         self._save_py_btn.pack(side="right", padx=2)
-        ttk.Separator(bar, orient="vertical").pack(side="right", fill="y", padx=6)
-        ttk.Button(bar, text="Load .zui", command=self._load_design).pack(side="right", padx=2)
-        ttk.Button(bar, text="Save .zui", command=self._save_design).pack(side="right", padx=2)
 
     def _refresh_app_switch_list(self):
         self._app_switch_map.clear()

@@ -100,9 +100,6 @@ class PythonScripterPanel(ttk.Frame):
         ttk.Separator(row1, orient="vertical").pack(side="left", fill="y", padx=6)
 
         ttk.Button(row1, text="▶ Run on Device (F5)", command=self._run_active_on_device).pack(side="left", padx=2)
-        ttk.Button(row1, text="▶ Simulate", command=self._run_simulator).pack(side="left", padx=2)
-        ttk.Button(row1, text="Interrupt (Ctrl+C)", command=self._send_interrupt).pack(side="left", padx=2)
-        ttk.Button(row1, text="Hard Reset", command=self._hard_reset).pack(side="left", padx=2)
 
         self.status_lbl = ttk.Label(row1, text="● Disconnected", foreground="#f14c4c")
         self.status_lbl.pack(side="right", padx=6)
@@ -116,7 +113,6 @@ class PythonScripterPanel(ttk.Frame):
         ttk.Button(row2, text="Save (Ctrl+S)", command=lambda: self.save_active()).pack(side="left", padx=3)
 
         ttk.Button(row2, text="Build & Deploy App...", style="Accent.TButton", command=self._open_app_builder).pack(side="right", padx=(4, 0))
-        ttk.Button(row2, text="Save App to Computer...", command=self._save_app_to_computer).pack(side="right", padx=3)
         ttk.Separator(row2, orient="vertical").pack(side="right", fill="y", padx=6)
         ttk.Button(row2, text="Open App from Computer...", command=self._open_app_in_ui_editor).pack(side="right", padx=3)
         ttk.Button(row2, text="View in UI Editor", command=self._sync_script_to_studio).pack(side="right", padx=3)
@@ -429,14 +425,14 @@ class PythonScripterPanel(ttk.Frame):
                         return
                     chosen = ask_directory(parent=self, title="Select App Directory")
                     if chosen:
-                        self._load_local_folder_meta_and_logo(Path(chosen))
-                        self._loaded_app_dir = chosen
-                        self._cache_current_app(chosen, is_device=False, py_path=str(active.file_path or ""))
+                        self._open_local_app_folder(Path(chosen))
+                        return
             elif active.file_path:
                 local_dir = active.file_path.parent
                 local_key = str(local_dir)
+                is_py_tab = active.file_path.suffix.lower() == ".py"
                 if getattr(self, "_loaded_app_dir", None) != local_key or self.app_project.app_name == "MyZenoApp":
-                    if local_key in cache:
+                    if local_key in cache and is_py_tab:
                         self.switch_to_app(local_key, code_override=code_txt)
                         return
                     if messagebox.askyesno(
@@ -445,17 +441,26 @@ class PythonScripterPanel(ttk.Frame):
                         "Choose 'No' to select another folder.",
                         parent=self,
                     ):
+                        if not is_py_tab:
+                            self._open_local_app_folder(local_dir)
+                            return
                         self._load_local_folder_meta_and_logo(local_dir)
                         self._loaded_app_dir = local_key
+                        self._project_tab_kind[active] = "script"
+                        self._synced_tab = active
+                        self.app_project.script_code = code_txt
                         self._cache_current_app(local_key, is_device=False, py_path=str(active.file_path))
                     else:
                         chosen = ask_directory(parent=self, title="Select App Directory", initialdir=local_key)
                         if chosen:
-                            self._load_local_folder_meta_and_logo(Path(chosen))
-                            self._loaded_app_dir = chosen
-                            self._cache_current_app(chosen, is_device=False, py_path=str(active.file_path))
-            if active not in self._project_tab_kind:
+                            self._open_local_app_folder(Path(chosen))
+                            return
+            if active not in self._project_tab_kind and (
+                not active.file_path or active.file_path.suffix.lower() == ".py"
+            ):
                 self.app_project.script_code = code_txt
+                self._project_tab_kind[active] = "script"
+                self._synced_tab = active
         self.app_project.notify("scripter")
         if self.on_sync_to_studio:
             self.on_sync_to_studio()
@@ -547,7 +552,7 @@ class PythonScripterPanel(ttk.Frame):
                     self._project_tab_kind[self._synced_tab] = "script"
 
             self.app_project.notify("scripter")
-            self._refresh_app_project_view()
+            self._refresh_app_project_tree()
             if self.on_sync_to_studio:
                 self.on_sync_to_studio()
             return
@@ -687,7 +692,7 @@ class PythonScripterPanel(ttk.Frame):
         self.app_project.script_code = py_path.read_text(errors="replace")
         self._cache_current_app(str(folder), is_device=False, py_path=str(py_path))
         self.app_project.notify("scripter")
-        self._refresh_app_project_view()
+        self._refresh_app_project_tree()
         if self.on_sync_to_studio:
             self.on_sync_to_studio()
         self.console.append(
@@ -808,7 +813,7 @@ class PythonScripterPanel(ttk.Frame):
 
             self._cache_current_app(remote_dir, is_device=True, py_path=res["py_path"])
             self.app_project.notify("scripter")
-            self._refresh_app_project_view()
+            self._refresh_app_project_tree()
             if self.on_sync_to_studio:
                 self.on_sync_to_studio()
             self.console.append(
@@ -1409,7 +1414,7 @@ class PythonScripterPanel(ttk.Frame):
         self.app_project.logo_bytes = bmp_bytes
         self.app_project.logo_filename = filename or "logo.bmp"
         self.app_project.notify("scripter")
-        self._refresh_app_project_view()
+        self._refresh_app_project_tree()
 
     def _open_local_image(self, path: Path):
         try:

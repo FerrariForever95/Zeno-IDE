@@ -369,6 +369,27 @@ class ZenoIDE(tk.Tk):
         build_menu.add_command(label="Open Existing ESP32 Toolchain...", command=self._open_toolchain)
         menubar.add_cascade(label="Build", menu=build_menu)
 
+        board_menu = tk.Menu(menubar, **menu_cfg)
+        board_menu.add_command(label="Simulate", command=self._board_simulate)
+        board_menu.add_command(label="Run on Device", accelerator="F5", command=lambda: self.python_scripter_panel._run_active_on_device())
+        board_menu.add_separator()
+        board_menu.add_command(label="Interrupt (Ctrl+C)", command=lambda: self.python_scripter_panel._send_interrupt())
+        board_menu.add_command(label="Hard Reset", command=lambda: self.python_scripter_panel._hard_reset())
+        menubar.add_cascade(label="Board", menu=board_menu)
+
+        app_menu = tk.Menu(menubar, **menu_cfg)
+        app_menu.add_command(label="New App", accelerator="Ctrl+N", command=lambda: (self._select_level("studio"), self.ui_studio_panel.new_app(ask_confirm=False)))
+        app_menu.add_command(label="Open App from Computer...", command=lambda: self.python_scripter_panel._open_app_in_ui_editor())
+        app_menu.add_command(label="View in UI Editor", command=lambda: self.python_scripter_panel._sync_script_to_studio())
+        app_menu.add_separator()
+        app_menu.add_command(label="Save .zui", command=lambda: self.ui_studio_panel._save_design())
+        app_menu.add_command(label="Load .zui", command=lambda: self.ui_studio_panel._load_design())
+        app_menu.add_command(label="Save .py...", command=lambda: self.ui_studio_panel._save_to_repo())
+        app_menu.add_command(label="Save App to Computer...", command=self._app_save_to_computer)
+        app_menu.add_separator()
+        app_menu.add_command(label="Deploy to Device...", command=lambda: self.ui_studio_panel._open_app_deploy())
+        menubar.add_cascade(label="App", menu=app_menu)
+
         view_menu = tk.Menu(menubar, **menu_cfg)
         view_menu.add_command(label="1. UI Studio", accelerator="Ctrl+1", command=lambda: self._select_level("studio"))
         view_menu.add_command(label="2. Blocks Editor", accelerator="Ctrl+2", command=lambda: self._select_level("blocks"))
@@ -720,6 +741,18 @@ class ZenoIDE(tk.Tk):
         self.update_idletasks()
         self.ui_studio_panel.sync_from_project_script()
         self.after(30, self.ui_studio_panel._on_orientation_change)
+
+    def _board_simulate(self):
+        if self._active_level == "scripter":
+            self.python_scripter_panel._run_simulator()
+        else:
+            self.ui_studio_panel._run_simulator()
+
+    def _app_save_to_computer(self):
+        if self._active_level == "scripter":
+            self.python_scripter_panel._save_app_to_computer()
+        else:
+            self.ui_studio_panel._save_app_to_computer()
 
     # ── Plugins ──────────────────────────────────────────────────────────
     def _load_plugins(self):

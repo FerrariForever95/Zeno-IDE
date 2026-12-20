@@ -307,6 +307,7 @@ class ZenoIDE(tk.Tk):
                 tab._highlight()
         self.ui_studio_panel._refresh_code_preview()
         self.ui_studio_panel._refresh_elements_overview()
+        self.ui_studio_panel._render_app_tabs()
 
     def _recolor_tk_widgets(self, widget, t: dict):
         if widget in (self.ui_studio_panel.canvas,):

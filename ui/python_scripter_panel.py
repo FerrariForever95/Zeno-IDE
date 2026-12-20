@@ -379,7 +379,7 @@ class PythonScripterPanel(ttk.Frame):
         )
         for tab, tkind in list(self._project_tab_kind.items()):
             if tkind == kind and tab in self.editor._tabs:
-                self.editor.nb.select(tab)
+                self.editor.notebook_left.select(tab)
                 if content_override is not None or not tab.is_dirty():
                     tab.text.delete("1.0", "end")
                     tab.text.insert("1.0", content)

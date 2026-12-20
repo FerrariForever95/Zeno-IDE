@@ -227,6 +227,27 @@ class StudioScreen:
     widgets: list[StudioWidget] = field(default_factory=list)
 
 
+@dataclass
+class _StudioAppSession:
+    """Isolated per-tab state for an open app in UI Studio."""
+    session_id: str
+    app_name: str = "MyZenoApp"
+    app_author: str = "ZenoDev"
+    app_version: str = "1.0.0"
+    permissions: str = "display,touch"
+    logo_filename: str = "logo.bmp"
+    logo_bytes: Optional[bytes] = None
+    screens: dict[str, StudioScreen] = field(
+        default_factory=lambda: {"Screen1": StudioScreen(name="Screen1", title="Screen 1")}
+    )
+    current_screen_name: str = "Screen1"
+    scripter_mode: bool = False
+    script_code: str = ""
+    undo_stack: list = field(default_factory=list)
+    redo_stack: list = field(default_factory=list)
+    counter_by_type: dict[str, int] = field(default_factory=dict)
+
+
 def _hex_to_rgb_tuple(hex_color: str) -> Optional[tuple[int, int, int]]:
     if not hex_color or not hex_color.startswith("#") or len(hex_color) != 7:
         return None
@@ -316,18 +337,32 @@ class UIStudioPanel(ttk.Frame):
         self.exit_btn_var = tk.BooleanVar(value=True)
         self.snap_grid_var = tk.BooleanVar(value=True)
 
-        self.rowconfigure(1, weight=1)
+        self.rowconfigure(2, weight=1)
         self.columnconfigure(0, weight=1)
 
+        self._sessions: dict[str, _StudioAppSession] = {}
+        self._active_session_id: str = "app_1"
+        self._session_seq: int = 1
+        self._sessions[self._active_session_id] = _StudioAppSession(
+            session_id=self._active_session_id,
+            app_name="MyZenoApp",
+            logo_filename=self.logo_filename,
+            logo_bytes=self.logo_bmp_bytes,
+            screens=self.screens,
+            current_screen_name=self.current_screen_name,
+        )
+
+        self._build_app_tabs_bar()
         self._build_toolbar()
         self._build_notebook()
         self._populate_inspector()
         self._refresh_elements_tree()
         self._redraw_canvas()
         self._sync_to_project()
+        self._render_app_tabs()
         if self.app_project is not None:
             self.app_project.add_listener(
-                lambda src: self.refresh_from_project() if src != "studio" else None
+                lambda src: self.refresh_from_project() if src not in ("studio", "studio_tab") else None
             )
 
     @property
@@ -338,10 +373,144 @@ class UIStudioPanel(ttk.Frame):
     def widgets(self, value: list[StudioWidget]):
         self.screens[self.current_screen_name].widgets = value
 
+    # ── Open App Tabs Bar (One Tab per Open App) ──────────────────────────
+    def _build_app_tabs_bar(self):
+        self._app_tabs_bar = ttk.Frame(self)
+        self._app_tabs_bar.grid(row=0, column=0, sticky="ew", padx=8, pady=(4, 0))
+
+    def _render_app_tabs(self):
+        if not hasattr(self, "_app_tabs_bar"):
+            return
+        for ch in self._app_tabs_bar.winfo_children():
+            ch.destroy()
+
+        t = IDE_THEMES[get_ide_theme()]
+        for sid, sess in self._sessions.items():
+            is_act = (sid == self._active_session_id)
+            bg = t["panel"] if is_act else t["surface"]
+            fg = t["fg"] if is_act else t["muted"]
+            border = t["accent"] if is_act else t["border"]
+
+            tab_box = tk.Frame(
+                self._app_tabs_bar, bg=bg, highlightthickness=1,
+                highlightbackground=border, padx=6, pady=2,
+            )
+            tab_box.pack(side="left", padx=(0, 4))
+
+            lbl_txt = f"● {sess.app_name}" if is_act else sess.app_name
+            lbl = tk.Label(
+                tab_box, text=lbl_txt, bg=bg, fg=fg,
+                font=("Segoe UI", 8, "bold" if is_act else "normal"),
+                cursor="hand2",
+            )
+            lbl.pack(side="left")
+            lbl.bind("<Button-1>", lambda _e, s=sid: self._switch_app_session(s))
+            tab_box.bind("<Button-1>", lambda _e, s=sid: self._switch_app_session(s))
+
+            close_lbl = tk.Label(
+                tab_box, text=" ×", bg=bg, fg=t["muted"],
+                font=("Segoe UI", 8, "bold"), cursor="hand2",
+            )
+            close_lbl.pack(side="left")
+            close_lbl.bind("<Button-1>", lambda _e, s=sid: self._close_app_session(s))
+
+        ttk.Button(
+            self._app_tabs_bar, text="+ New App",
+            command=lambda: self.new_app(ask_confirm=False),
+        ).pack(side="left", padx=(4, 0))
+
+    def _save_current_session(self):
+        sess = self._sessions.get(self._active_session_id)
+        if not sess:
+            return
+        self._save_current_screen_meta()
+        sess.app_name = self.app_name_var.get().strip() or "MyZenoApp"
+        sess.app_author = self.app_author_var.get().strip() or "ZenoDev"
+        sess.app_version = self.app_version_var.get().strip() or "1.0.0"
+        sess.permissions = self.app_project.permissions
+        sess.logo_filename = self.logo_filename or "logo.bmp"
+        sess.logo_bytes = self.logo_bmp_bytes
+        sess.screens = self.screens
+        sess.current_screen_name = self.current_screen_name
+        sess.scripter_mode = self._scripter_mode
+        sess.script_code = (
+            self.app_project.script_code if self._scripter_mode else self.generate_code()
+        )
+        sess.undo_stack = self._undo_stack
+        sess.redo_stack = self._redo_stack
+        sess.counter_by_type = self._counter_by_type
+
+    def _switch_app_session(self, sid: str):
+        if sid not in self._sessions or sid == self._active_session_id:
+            return
+        self._save_current_session()
+        self._load_app_session(sid)
+
+    def _load_app_session(self, sid: str):
+        sess = self._sessions.get(sid)
+        if not sess:
+            return
+        self._active_session_id = sid
+        self._syncing_project = True
+        try:
+            self._set_scripter_mode(sess.scripter_mode)
+            self.app_name_var.set(sess.app_name)
+            self.app_author_var.set(sess.app_author)
+            self.app_version_var.set(sess.app_version)
+            self.logo_filename = sess.logo_filename
+            self.logo_bmp_bytes = sess.logo_bytes
+            self.screens = sess.screens
+            self.current_screen_name = (
+                sess.current_screen_name
+                if sess.current_screen_name in self.screens
+                else next(iter(self.screens))
+            )
+            self._undo_stack = sess.undo_stack
+            self._redo_stack = sess.redo_stack
+            self._counter_by_type = sess.counter_by_type
+
+            self.app_project.app_name = sess.app_name
+            self.app_project.author = sess.app_author
+            self.app_project.version = sess.app_version
+            self.app_project.permissions = sess.permissions
+            self.app_project.logo_filename = sess.logo_filename
+            self.app_project.logo_bytes = sess.logo_bytes
+            self.app_project.script_code = sess.script_code
+            self.app_project.source_kind = "scripter" if sess.scripter_mode else "studio"
+
+            self.screen_combo["values"] = list(self.screens.keys())
+            self.screen_var.set(self.current_screen_name)
+            self._load_screen_meta(self.screens[self.current_screen_name])
+            self.selected = None
+            self._populate_inspector()
+            self._refresh_elements_tree()
+            self._sync_blocks_palette()
+            self._on_orientation_change()
+            self._refresh_project_explorer()
+            self._refresh_code_preview()
+        finally:
+            self._syncing_project = False
+        self.app_project.notify("studio_tab")
+        self._render_app_tabs()
+
+    def _close_app_session(self, sid: str):
+        if sid not in self._sessions:
+            return
+        if len(self._sessions) <= 1:
+            self.new_app(ask_confirm=False, replace_current=True)
+            return
+        was_active = (sid == self._active_session_id)
+        del self._sessions[sid]
+        if was_active:
+            next_sid = next(iter(self._sessions))
+            self._load_app_session(next_sid)
+        else:
+            self._render_app_tabs()
+
     # ── Top Toolbar (Clean App & Project actions; Screen options live on right) ─
     def _build_toolbar(self):
         bar = ttk.Frame(self)
-        bar.grid(row=0, column=0, sticky="ew", padx=8, pady=(6, 4))
+        bar.grid(row=1, column=0, sticky="ew", padx=8, pady=(4, 4))
 
         ttk.Label(bar, text="Apps:").pack(side="left", padx=(0, 3))
         self._app_switch_var = tk.StringVar()
@@ -467,7 +636,7 @@ class UIStudioPanel(ttk.Frame):
     # ── Main Notebook (Design / Generated Code) ───────────────────────────
     def _build_notebook(self):
         self.nb = ttk.Notebook(self)
-        self.nb.grid(row=1, column=0, sticky="nsew", padx=4, pady=(0, 4))
+        self.nb.grid(row=2, column=0, sticky="nsew", padx=4, pady=(0, 4))
 
         self.design_tab = ttk.Frame(self.nb)
         self.code_tab = ttk.Frame(self.nb)
@@ -1002,8 +1171,31 @@ class UIStudioPanel(ttk.Frame):
         self._redraw_canvas()
         self._refresh_code_preview()
 
-    def new_app(self, ask_confirm: bool = True):
-        """Reset UI Studio to a fresh default Zeno OS application (Ctrl+N)."""
+    def new_app(self, ask_confirm: bool = False, replace_current: bool = False):
+        """Open a fresh default Zeno OS application tab in UI Studio (Ctrl+N)."""
+        from core.app_builder import DEFAULT_PERMISSIONS, generate_default_logo_bmp
+        if not replace_current:
+            self._save_current_session()
+            self._session_seq += 1
+            sid = f"app_{self._session_seq}"
+            existing_names = {s.app_name for s in self._sessions.values()}
+            base_name = "MyZenoApp"
+            app_name = base_name
+            n = 2
+            while app_name in existing_names:
+                app_name = f"{base_name}_{n}"
+                n += 1
+            self._sessions[sid] = _StudioAppSession(
+                session_id=sid,
+                app_name=app_name,
+                permissions=DEFAULT_PERMISSIONS,
+                logo_filename="logo.bmp",
+                logo_bytes=generate_default_logo_bmp(app_name),
+            )
+            self._load_app_session(sid)
+            self.app_project.notify("new_app")
+            return
+
         has_content = bool(
             len(self.screens) > 1
             or any(s.widgets for s in self.screens.values())
@@ -1017,7 +1209,6 @@ class UIStudioPanel(ttk.Frame):
             ):
                 return
 
-        from core.app_builder import DEFAULT_PERMISSIONS, generate_default_logo_bmp
         self._set_scripter_mode(False)
         self._syncing_project = True
         try:
@@ -1051,6 +1242,10 @@ class UIStudioPanel(ttk.Frame):
             self._refresh_project_explorer()
         finally:
             self._syncing_project = False
+        self._save_current_session()
+        self._render_app_tabs()
+        self._save_current_session()
+        self._render_app_tabs()
         self.app_project.notify("new_app")
         self._sync_to_project()
 
@@ -1279,6 +1474,9 @@ class UIStudioPanel(ttk.Frame):
                 self.app_project.script_code = self.generate_code()
             self.app_project.notify("studio")
             self._refresh_project_explorer()
+            if hasattr(self, "_sessions") and self._active_session_id in self._sessions:
+                self._sessions[self._active_session_id].app_name = self.app_project.app_name
+                self._render_app_tabs()
         finally:
             self._syncing_project = False
 
@@ -1311,6 +1509,23 @@ class UIStudioPanel(ttk.Frame):
                 parent=self,
             )
             return
+        target_name = self.app_project.app_name or parsed.get("app_name") or "App"
+        existing_sid = next(
+            (sid for sid, s in self._sessions.items() if s.app_name == target_name and s.scripter_mode),
+            None,
+        )
+        if existing_sid and existing_sid != self._active_session_id:
+            self._save_current_session()
+            self._active_session_id = existing_sid
+        elif not self._scripter_mode and (
+            len(self.screens) > 1 or any(s.widgets for s in self.screens.values())
+        ):
+            self._save_current_session()
+            self._session_seq += 1
+            sid = f"app_{self._session_seq}"
+            self._sessions[sid] = _StudioAppSession(session_id=sid, app_name=target_name, scripter_mode=True)
+            self._active_session_id = sid
+
         self._syncing_project = True
         try:
             self._set_scripter_mode(True)
@@ -1353,6 +1568,8 @@ class UIStudioPanel(ttk.Frame):
             self._refresh_project_explorer()
         finally:
             self._syncing_project = False
+        self._save_current_session()
+        self._render_app_tabs()
 
     # ── UI Elements Tree ──────────────────────────────────────────────────
     def _refresh_elements_tree(self):

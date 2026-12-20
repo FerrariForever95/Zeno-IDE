@@ -1051,6 +1051,7 @@ class UIStudioPanel(ttk.Frame):
             self._refresh_project_explorer()
         finally:
             self._syncing_project = False
+        self.app_project.notify("new_app")
         self._sync_to_project()
 
     # ── Screen Management & Startup Greeting ──────────────────────────────

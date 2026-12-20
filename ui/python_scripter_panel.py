@@ -307,6 +307,10 @@ class PythonScripterPanel(ttk.Frame):
         self.open_project_file("script", content_override=code)
 
     def _on_project_changed(self, source: str):
+        if source == "new_app":
+            self._loaded_app_dir = None
+            self._synced_tab = None
+            self._project_tab_kind.clear()
         self._refresh_app_project_tree()
         if source == "studio":
             # If script/metadata tab is open and clean, keep its content fresh
@@ -528,11 +532,19 @@ class PythonScripterPanel(ttk.Frame):
                 for t_obj, rpath in list(self._remote_by_tab.items()):
                     if rpath == py_path and t_obj in self.editor._tabs:
                         self.editor.notebook_left.select(t_obj)
+                        self._project_tab_kind[t_obj] = "script"
                         self._synced_tab = t_obj
+                        if not t_obj.is_dirty() and info.get("script_code"):
+                            t_obj.text.delete("1.0", "end")
+                            t_obj.text.insert("1.0", info["script_code"])
+                            t_obj._dirty = False
+                            self.editor._on_tab_modified(t_obj)
                         break
             elif py_path and Path(py_path).is_file():
                 self.editor.open_file(Path(py_path))
                 self._synced_tab = self.editor._get_active_tab()
+                if self._synced_tab is not None:
+                    self._project_tab_kind[self._synced_tab] = "script"
 
             self.app_project.notify("scripter")
             self._refresh_app_project_view()

@@ -394,6 +394,14 @@ class BlocksEditorPanel(ttk.Frame):
         for w in widgets:
             wname = _safe_ident(getattr(w, "name", "widget"))
             wtype = getattr(w, "type", "Widget")
+
+            if wtype in ("Button", "Toggle", "Checkbox", "Slider", "List", "Dropdown", "Tabs"):
+                bid_ev = f"zeno_ui::{wname}::on_event"
+                sp.B(bid_ev, "zeno_ui", "c", f"when {wname} event",
+                     code=f"def on_{wname}_event(*args):\n    {{BODY0}}", dynamic=True,
+                     tip=f"Runs automatically when {wname} is clicked or changed.")
+                self._zeno_ui_spec_ids.append(bid_ev)
+
             bid_draw = f"zeno_ui::{wname}::draw"
             sp.B(bid_draw, "zeno_ui", "stack", f"{wname}.draw()",
                  code=f"{wname}.draw()", dynamic=True)
@@ -413,6 +421,29 @@ class BlocksEditorPanel(ttk.Frame):
                 sp.B(bid_get, "zeno_ui", "reporter", f"{wname}.value",
                      code=f"{wname}.value", dynamic=True)
                 self._zeno_ui_spec_ids.append(bid_get)
+            if wtype in ("Dropdown", "List"):
+                bid_sel = f"zeno_ui::{wname}::selected"
+                sp.B(bid_sel, "zeno_ui", "reporter", f"{wname}.selected",
+                     code=f"{wname}.selected", dynamic=True)
+                self._zeno_ui_spec_ids.append(bid_sel)
+                bid_idx = f"zeno_ui::{wname}::set_index"
+                sp.B(bid_idx, "zeno_ui", "stack", f"{wname} select %n(idx,0)",
+                     code=f"{wname}.set_selected({{idx}})", dynamic=True)
+                self._zeno_ui_spec_ids.append(bid_idx)
+            if wtype == "Tabs":
+                bid_tab = f"zeno_ui::{wname}::active"
+                sp.B(bid_tab, "zeno_ui", "reporter", f"{wname}.active",
+                     code=f"{wname}.active", dynamic=True)
+                self._zeno_ui_spec_ids.append(bid_tab)
+                bid_stab = f"zeno_ui::{wname}::set_tab"
+                sp.B(bid_stab, "zeno_ui", "stack", f"{wname} tab %n(idx,0)",
+                     code=f"{wname}.set_active({{idx}})", dynamic=True)
+                self._zeno_ui_spec_ids.append(bid_stab)
+            if wtype == "Chart":
+                bid_pt = f"zeno_ui::{wname}::add_point"
+                sp.B(bid_pt, "zeno_ui", "stack", f"{wname} add point %n(val,50)",
+                     code=f"{wname}.add_point({{val}})", dynamic=True)
+                self._zeno_ui_spec_ids.append(bid_pt)
 
         if hasattr(self, "palette"):
             self.palette.rebuild()
@@ -454,11 +485,12 @@ class BlocksEditorPanel(ttk.Frame):
             flags=re.MULTILINE,
         ).strip()
 
-        # Also emit top-level zeno_def_fn C-blocks (which CodeGen counts as loose)
+        # Also emit top-level zeno_def_fn and zeno_ui::*::on_event C-blocks
         extra_funcs: list[str] = []
         extra_imports: list[str] = []
         for script in f.scripts:
-            if script.spec.id == "zeno_def_fn":
+            sid = script.spec.id
+            if sid == "zeno_def_fn" or (sid.startswith("zeno_ui::") and sid.endswith("::on_event")):
                 fn_cg = sp.CodeGen(self.project, f)
                 lines = fn_cg.stack(script)
                 for imp in fn_cg.imports:

@@ -2416,6 +2416,17 @@ class UIStudioPanel(ttk.Frame):
             "",
         ]
 
+        all_w_vars = []
+        for scr in self.screens.values():
+            for w in scr.widgets:
+                vn = _safe_ident(w.name)
+                if vn not in all_w_vars:
+                    all_w_vars.append(vn)
+        if all_w_vars:
+            for vn in all_w_vars:
+                lines.append(f"{vn} = None")
+            lines.append("")
+
         bp = self.blocks_provider() if self.blocks_provider else None
         block_code = bp.get_generated_code() if bp is not None else ""
         if block_code:
@@ -2427,7 +2438,10 @@ class UIStudioPanel(ttk.Frame):
         handlers: dict[tuple[str, str], str] = {}
         for sname, scr in self.screens.items():
             for w in scr.widgets:
+                ev_fn = f"on_{_safe_ident(w.name)}_event"
                 if w.action_type == "None":
+                    if f"def {ev_fn}(" in block_code:
+                        handlers[(sname, w.name)] = ev_fn
                     continue
                 fn_name = f"on_{_safe_ident(sname)}_{_safe_ident(w.name)}"
                 handlers[(sname, w.name)] = fn_name
@@ -2455,6 +2469,9 @@ class UIStudioPanel(ttk.Frame):
             fn_build = f"build_{_safe_ident(sname)}"
             title = scr.title or sname
             lines.append(f"def {fn_build}():")
+            scr_vars = [_safe_ident(w.name) for w in scr.widgets]
+            if scr_vars:
+                lines.append(f"    global {', '.join(dict.fromkeys(scr_vars))}")
             lines.append(f"    gfx.set_mode({scr.theme!r}, redraw=False, persist=False)")
             if "Portrait" in scr.orientation:
                 lines.append("    gfx.set_rotation(0, redraw=False)")

@@ -359,10 +359,14 @@ class UIStudioPanel(ttk.Frame):
         app_ent.bind("<FocusOut>", lambda *_: self._sync_to_project())
         ttk.Button(bar, text="Logo...", command=self._open_logo_editor).pack(side="left", padx=(6, 2))
 
-        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=8)
-
-        ttk.Button(bar, text="Save .zui", command=self._save_design).pack(side="left", padx=2)
-        ttk.Button(bar, text="Load .zui", command=self._load_design).pack(side="left", padx=2)
+        ttk.Button(bar, text="Deploy to Device...", style="Accent.TButton", command=self._open_app_deploy).pack(side="right", padx=2)
+        ttk.Button(bar, text="Save App to Computer...", command=self._save_app_to_computer).pack(side="right", padx=2)
+        ttk.Button(bar, text="▶ Simulate", command=self._run_simulator).pack(side="right", padx=2)
+        self._save_py_btn = ttk.Button(bar, text="Save .py...", command=self._save_to_repo)
+        self._save_py_btn.pack(side="right", padx=2)
+        ttk.Separator(bar, orient="vertical").pack(side="right", fill="y", padx=6)
+        ttk.Button(bar, text="Load .zui", command=self._load_design).pack(side="right", padx=2)
+        ttk.Button(bar, text="Save .zui", command=self._save_design).pack(side="right", padx=2)
 
     def _refresh_app_switch_list(self):
         self._app_switch_map.clear()
@@ -378,12 +382,6 @@ class UIStudioPanel(ttk.Frame):
         dkey = self._app_switch_map.get(lbl)
         if dkey and self.on_switch_app:
             self.on_switch_app(dkey)
-
-        ttk.Button(bar, text="Deploy to Device...", style="Accent.TButton", command=self._open_app_deploy).pack(side="right", padx=2)
-        ttk.Button(bar, text="Save App to Computer...", command=self._save_app_to_computer).pack(side="right", padx=2)
-        ttk.Button(bar, text="▶ Simulate", command=self._run_simulator).pack(side="right", padx=2)
-        self._save_py_btn = ttk.Button(bar, text="Save .py...", command=self._save_to_repo)
-        self._save_py_btn.pack(side="right", padx=2)
 
     def _save_app_to_computer(self):
         """Export the complete app folder (<AppName>/<AppName>.py, metadata.txt, logo) to a chosen directory."""
@@ -1943,10 +1941,11 @@ class UIStudioPanel(ttk.Frame):
         elif w.type == "Divider":
             c.create_line(x, y + hh / 2, x + ww, y + hh / 2, fill=col or t["border"], width=max(2, int(2 * s)))
         elif w.type == "Keyboard":
-            kb_bg = "#101418" if theme_mode == "dark" else "#d0d4dc"
-            kb_key = "#30343c" if theme_mode == "dark" else "#ffffff"
-            kb_act = "#40444c" if theme_mode == "dark" else "#acb2be"
-            kb_fg = "#ffffff" if theme_mode == "dark" else "#141414"
+            is_dark = self.theme_var.get() == "dark"
+            kb_bg = "#101418" if is_dark else "#d0d4dc"
+            kb_key = "#30343c" if is_dark else "#ffffff"
+            kb_act = "#40444c" if is_dark else "#acb2be"
+            kb_fg = "#ffffff" if is_dark else "#141414"
             c.create_rectangle(x, y, x + ww, y + hh, fill=kb_bg, outline=t["border"])
             rows = [
                 list("qwertyuiop"),

@@ -268,6 +268,8 @@ class UIStudioPanel(ttk.Frame):
         app_project: Optional[ZenoAppProject] = None,
         on_open_project_file: Optional[Callable[[str], None]] = None,
         on_save_scripter_changes: Optional[Callable[[str], None]] = None,
+        apps_provider: Optional[Callable[[], list[tuple[str, str]]]] = None,
+        on_switch_app: Optional[Callable[[str], None]] = None,
     ):
         super().__init__(parent)
         self.repo_root = Path(repo_root)
@@ -278,6 +280,9 @@ class UIStudioPanel(ttk.Frame):
         self.app_project = app_project or ZenoAppProject()
         self.on_open_project_file = on_open_project_file
         self.on_save_scripter_changes = on_save_scripter_changes
+        self.apps_provider = apps_provider
+        self.on_switch_app = on_switch_app
+        self._app_switch_map: dict[str, str] = {}
         self.logo_bmp_bytes: Optional[bytes] = self.app_project.logo_bytes
         self.logo_filename: str = self.app_project.logo_filename
         self._proj_logo_tk = None
@@ -338,6 +343,15 @@ class UIStudioPanel(ttk.Frame):
         bar = ttk.Frame(self)
         bar.grid(row=0, column=0, sticky="ew", padx=8, pady=(6, 4))
 
+        ttk.Label(bar, text="Apps:").pack(side="left", padx=(0, 3))
+        self._app_switch_var = tk.StringVar()
+        self._app_switch_cb = ttk.Combobox(
+            bar, textvariable=self._app_switch_var, values=[],
+            state="readonly", width=16, postcommand=self._refresh_app_switch_list,
+        )
+        self._app_switch_cb.pack(side="left", padx=(0, 6))
+        self._app_switch_cb.bind("<<ComboboxSelected>>", lambda *_: self._on_switch_app_selected())
+
         ttk.Label(bar, text="App:").pack(side="left", padx=(0, 4))
         app_ent = ttk.Entry(bar, textvariable=self.app_name_var, width=14)
         app_ent.pack(side="left", padx=2)
@@ -349,6 +363,21 @@ class UIStudioPanel(ttk.Frame):
 
         ttk.Button(bar, text="Save .zui", command=self._save_design).pack(side="left", padx=2)
         ttk.Button(bar, text="Load .zui", command=self._load_design).pack(side="left", padx=2)
+
+    def _refresh_app_switch_list(self):
+        self._app_switch_map.clear()
+        items = self.apps_provider() if self.apps_provider else []
+        labels = []
+        for lbl, dkey in items:
+            self._app_switch_map[lbl] = dkey
+            labels.append(lbl)
+        self._app_switch_cb["values"] = labels
+
+    def _on_switch_app_selected(self):
+        lbl = self._app_switch_var.get()
+        dkey = self._app_switch_map.get(lbl)
+        if dkey and self.on_switch_app:
+            self.on_switch_app(dkey)
 
         ttk.Button(bar, text="Deploy to Device...", style="Accent.TButton", command=self._open_app_deploy).pack(side="right", padx=2)
         ttk.Button(bar, text="Save App to Computer...", command=self._save_app_to_computer).pack(side="right", padx=2)

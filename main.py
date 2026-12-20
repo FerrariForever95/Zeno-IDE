@@ -467,6 +467,8 @@ class ZenoIDE(tk.Tk):
             app_project=self.app_project,
             on_open_project_file=self._open_app_project_file_in_scripter,
             on_save_scripter_changes=lambda code: self.python_scripter_panel.save_patched_script_from_studio(code),
+            apps_provider=lambda: self.python_scripter_panel.get_available_apps() if hasattr(self, "python_scripter_panel") else [],
+            on_switch_app=lambda dkey: self.python_scripter_panel.switch_to_app(dkey),
         )
         self.ui_studio_panel.grid(row=0, column=0, sticky="nsew")
 

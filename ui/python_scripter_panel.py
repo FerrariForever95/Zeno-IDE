@@ -405,9 +405,13 @@ class PythonScripterPanel(ttk.Frame):
         if active is not None:
             code_txt = active.text.get("1.0", "end-1c")
             dev_path = self._remote_by_tab.get(active)
+            cache = getattr(self, "_app_bundle_cache", {})
             if dev_path and "/" in dev_path and self.device.is_connected():
                 dev_dir = dev_path.rsplit("/", 1)[0] or "/"
                 if dev_dir != "/" and getattr(self, "_loaded_app_dir", None) != dev_dir:
+                    if dev_dir in cache:
+                        self.switch_to_app(dev_dir, code_override=code_txt)
+                        return
                     if messagebox.askyesno(
                         "Confirm App Directory",
                         f"Load metadata.txt & logo from directory:\n{dev_dir}?\n\n"
@@ -420,9 +424,14 @@ class PythonScripterPanel(ttk.Frame):
                     if chosen:
                         self._load_local_folder_meta_and_logo(Path(chosen))
                         self._loaded_app_dir = chosen
+                        self._cache_current_app(chosen, is_device=False, py_path=str(active.file_path or ""))
             elif active.file_path:
                 local_dir = active.file_path.parent
-                if getattr(self, "_loaded_app_dir", None) != str(local_dir):
+                local_key = str(local_dir)
+                if getattr(self, "_loaded_app_dir", None) != local_key:
+                    if local_key in cache:
+                        self.switch_to_app(local_key, code_override=code_txt)
+                        return
                     if messagebox.askyesno(
                         "Confirm App Directory",
                         f"Load metadata.txt & logo from directory:\n{local_dir}?\n\n"
@@ -430,18 +439,88 @@ class PythonScripterPanel(ttk.Frame):
                         parent=self,
                     ):
                         self._load_local_folder_meta_and_logo(local_dir)
-                        self._loaded_app_dir = str(local_dir)
+                        self._loaded_app_dir = local_key
+                        self._cache_current_app(local_key, is_device=False, py_path=str(active.file_path))
                     else:
-                        chosen = ask_directory(parent=self, title="Select App Directory", initialdir=str(local_dir))
+                        chosen = ask_directory(parent=self, title="Select App Directory", initialdir=local_key)
                         if chosen:
                             self._load_local_folder_meta_and_logo(Path(chosen))
                             self._loaded_app_dir = chosen
+                            self._cache_current_app(chosen, is_device=False, py_path=str(active.file_path))
             if active not in self._project_tab_kind:
                 self.app_project.script_code = code_txt
         self.app_project.notify("scripter")
         if self.on_sync_to_studio:
             self.on_sync_to_studio()
         self.console.append("[scripter] Synced script & metadata to UI Studio.", "INFO")
+
+    def _cache_current_app(self, dir_key: str, is_device: bool, py_path: str = ""):
+        if not hasattr(self, "_app_bundle_cache"):
+            self._app_bundle_cache = {}
+        self._app_bundle_cache[dir_key] = {
+            "app_name": self.app_project.app_name,
+            "author": self.app_project.author,
+            "version": self.app_project.version,
+            "permissions": self.app_project.permissions,
+            "logo_filename": self.app_project.logo_filename,
+            "logo_bytes": self.app_project.logo_bytes,
+            "script_code": self.app_project.script_code,
+            "py_path": py_path,
+            "is_device": is_device,
+        }
+
+    def get_available_apps(self) -> list[tuple[str, str]]:
+        """Return [(display_label, dir_key), ...] for opened/cached apps and /SYSTEM32/APPS/ on device."""
+        out: list[tuple[str, str]] = []
+        seen_dirs: set[str] = set()
+        cache = getattr(self, "_app_bundle_cache", {})
+        for dkey, info in cache.items():
+            tag = "device" if info.get("is_device") else "local"
+            out.append((f"{info.get('app_name', dkey)} ({tag})", dkey))
+            seen_dirs.add(dkey)
+        for ent in getattr(self, "_device_entries", []):
+            if ent.is_dir and ent.path.startswith("/SYSTEM32/APPS/"):
+                rest = ent.path[len("/SYSTEM32/APPS/"):]
+                if rest and "/" not in rest and ent.path not in seen_dirs:
+                    out.append((f"{ent.name} (device)", ent.path))
+                    seen_dirs.add(ent.path)
+        return out
+
+    def switch_to_app(self, dir_key: str, code_override: Optional[str] = None):
+        """Switch the active app in Python Scripter & UI Studio to `dir_key`."""
+        cache = getattr(self, "_app_bundle_cache", {})
+        if dir_key in cache:
+            info = cache[dir_key]
+            self._loaded_app_dir = dir_key
+            self.app_project.app_name = info["app_name"]
+            self.app_project.author = info.get("author", "ZenoDev")
+            self.app_project.version = info.get("version", "1.0.0")
+            self.app_project.permissions = info.get("permissions", "display,touch")
+            self.app_project.logo_filename = info["logo_filename"]
+            self.app_project.logo_bytes = info["logo_bytes"]
+            self.app_project.script_code = code_override if code_override is not None else info["script_code"]
+
+            py_path = info.get("py_path", "")
+            if info.get("is_device") and py_path:
+                for t_obj, rpath in list(self._remote_by_tab.items()):
+                    if rpath == py_path and t_obj in self.editor._tabs:
+                        self.editor.notebook_left.select(t_obj)
+                        self._synced_tab = t_obj
+                        break
+            elif py_path and Path(py_path).is_file():
+                self.editor.open_file(Path(py_path))
+                self._synced_tab = self.editor._get_active_tab()
+
+            self.app_project.notify("scripter")
+            self._refresh_app_project_view()
+            if self.on_sync_to_studio:
+                self.on_sync_to_studio()
+            return
+
+        if dir_key.startswith("/") and self.device.is_connected():
+            self._open_device_app_folder(dir_key)
+        elif Path(dir_key).is_dir():
+            self._open_local_app_folder(Path(dir_key))
 
     def _open_app_in_ui_editor(self):
         """Confirm the current file's folder (or ask for a folder) and load the app into UI Studio."""
@@ -562,6 +641,7 @@ class PythonScripterPanel(ttk.Frame):
         self.editor.open_file(py_path)
         self._synced_tab = self.editor._get_active_tab()
         self.app_project.script_code = py_path.read_text(errors="replace")
+        self._cache_current_app(str(folder), is_device=False, py_path=str(py_path))
         self.app_project.notify("scripter")
         self._refresh_app_project_view()
         if self.on_sync_to_studio:
@@ -666,6 +746,7 @@ class PythonScripterPanel(ttk.Frame):
                 self._remote_by_tab[tab] = res["py_path"]
                 self._synced_tab = tab
 
+            self._cache_current_app(remote_dir, is_device=True, py_path=res["py_path"])
             self.app_project.notify("scripter")
             self._refresh_app_project_view()
             if self.on_sync_to_studio:

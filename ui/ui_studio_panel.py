@@ -235,7 +235,7 @@ class StudioWidget:
     h: int
     label: str = ""
     color: str = ""  # hex "#rrggbb" or "" for theme default
-    action_type: str = "None"  # None | Print | Callback
+    action_type: str = "None"  # None | Print | Callback | Blocks Function
     action_arg: str = ""
     extra: dict = field(default_factory=dict)
 
@@ -1831,7 +1831,7 @@ class UIStudioPanel(ttk.Frame):
                 bindings[(source, key)] = (var, ftype)
                 cb = ttk.Combobox(
                     parent, textvariable=var,
-                    values=["None", "Print", "Callback"], state="readonly", width=14,
+                    values=["None", "Print", "Callback", "Blocks Function"], state="readonly", width=16,
                 )
                 cb.grid(row=r, column=1, sticky="ew", padx=6, pady=3)
                 if on_change:
@@ -1876,6 +1876,20 @@ class UIStudioPanel(ttk.Frame):
                     box, text="Auto", width=4,
                     command=lambda v=var, cb=on_change: (v.set(""), cb() if cb else None),
                 ).pack(side="left", padx=(2, 0))
+            elif key == "action_arg":
+                var = tk.StringVar(value=str(val))
+                bindings[(source, key)] = (var, ftype)
+                def _fn_list():
+                    bp = self.blocks_provider() if self.blocks_provider else None
+                    return bp.get_defined_functions() if bp and hasattr(bp, "get_defined_functions") else []
+                cb = ttk.Combobox(parent, textvariable=var, values=_fn_list(), width=15,
+                                  postcommand=lambda c=None: None)
+                cb.configure(postcommand=lambda c=cb, fn=_fn_list: c.configure(values=fn()))
+                cb.grid(row=r, column=1, sticky="ew", padx=6, pady=3)
+                if on_change:
+                    cb.bind("<<ComboboxSelected>>", lambda *_: on_change())
+                    cb.bind("<Return>", lambda *_: on_change())
+                    cb.bind("<FocusOut>", lambda *_: on_change())
             else:
                 var = tk.StringVar(value=str(val))
                 bindings[(source, key)] = (var, ftype)
@@ -2424,6 +2438,9 @@ class UIStudioPanel(ttk.Frame):
                     lines.append(f"    print({msg!r})")
                 elif w.action_type == "Callback" and w.action_arg.strip():
                     lines.append(f"    {w.action_arg.strip()}")
+                elif w.action_type == "Blocks Function" and w.action_arg.strip():
+                    fn_call = w.action_arg.strip()
+                    lines.append(f"    {fn_call}" if "(" in fn_call else f"    {fn_call}()")
                 else:
                     lines.append("    pass")
                 lines.append("")

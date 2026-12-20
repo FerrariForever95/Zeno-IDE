@@ -621,7 +621,10 @@ class ZenoIDE(tk.Tk):
         frame.tkraise()
         for k, btn in self._nav_buttons.items():
             btn.configure(style="Accent.TButton" if k == key else "TButton")
-        if key == "blocks":
+        if key == "studio":
+            self.ui_studio_panel._refresh_code_preview()
+            self.ui_studio_panel._populate_inspector()
+        elif key == "blocks":
             self.blocks_editor_panel.sync_widgets(self.ui_studio_panel.widgets)
         elif key == "scripter":
             self.python_scripter_panel._refresh_ports()

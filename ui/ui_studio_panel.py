@@ -380,7 +380,11 @@ class UIStudioPanel(ttk.Frame):
     def _on_switch_app_selected(self):
         lbl = self._app_switch_var.get()
         dkey = self._app_switch_map.get(lbl)
-        if dkey and self.on_switch_app:
+        if not dkey or dkey in ("__sep__", "__current__"):
+            cur = _safe_ident(self.app_name_var.get() or "MyZenoApp", "MyZenoApp")
+            self._app_switch_var.set(f"● {cur}")
+            return
+        if self.on_switch_app:
             self.on_switch_app(dkey)
 
     def _save_app_to_computer(self):
@@ -1190,8 +1194,11 @@ class UIStudioPanel(ttk.Frame):
         logo_fn = self.logo_filename or "logo.bmp"
         self._proj_tree.delete(*self._proj_tree.get_children())
         self._proj_item_kind.clear()
+        t_ide = IDE_THEMES[get_ide_theme()]
+        self._proj_tree.tag_configure("active_app", foreground=t_ide["accent"], font=("Segoe UI", 9, "bold"))
+        self._proj_tree.tag_configure("sep_row", foreground=t_ide["muted"])
 
-        root_id = self._proj_tree.insert("", "end", text=f"📦 {app_name}/", open=True)
+        root_id = self._proj_tree.insert("", "end", text=f"● 📦 {app_name}/", open=True, tags=("active_app",))
         py_id = self._proj_tree.insert(root_id, "end", text=f"🐍 {app_name}.py")
         meta_id = self._proj_tree.insert(root_id, "end", text="📄 metadata.txt")
         logo_id = self._proj_tree.insert(root_id, "end", text=f"🖼 {logo_fn}")
@@ -1203,9 +1210,22 @@ class UIStudioPanel(ttk.Frame):
             sid = self._proj_tree.insert(scr_dir, "end", text=f"  {sname}")
             self._proj_item_kind[sid] = ("screen", sname)
 
+        # List other opened/device apps below a separator for quick switching
+        if self.apps_provider:
+            others = [
+                (lbl, dkey) for lbl, dkey in self.apps_provider()
+                if dkey not in ("__sep__", "__current__") and not lbl.startswith("● ")
+            ]
+            if others:
+                self._proj_tree.insert("", "end", text="────────────────", tags=("sep_row",))
+                other_root = self._proj_tree.insert("", "end", text="📂 Switch App", open=True, tags=("sep_row",))
+                for lbl, dkey in others:
+                    oid = self._proj_tree.insert(other_root, "end", text=lbl.strip())
+                    self._proj_item_kind[oid] = ("switch_app", dkey)
+
         # Update App Info & Logo thumbnail
-        if hasattr(self, "_app_switch_var") and app_name != "MyZenoApp":
-            self._app_switch_var.set(app_name)
+        if hasattr(self, "_app_switch_var"):
+            self._app_switch_var.set(f"● {app_name}")
         if hasattr(self, "_info_app_lbl"):
             self._info_app_lbl.configure(text=app_name)
         if hasattr(self, "_info_meta_lbl"):
@@ -1234,6 +1254,8 @@ class UIStudioPanel(ttk.Frame):
     def _open_proj_item(self, kind: str, arg: str):
         if kind == "logo":
             self._open_logo_editor()
+        elif kind == "switch_app" and arg and self.on_switch_app:
+            self.on_switch_app(arg)
         elif kind == "screen" and arg in self.screens:
             self._switch_screen(arg)
         elif kind in ("script", "metadata"):

@@ -473,20 +473,40 @@ class PythonScripterPanel(ttk.Frame):
         }
 
     def get_available_apps(self) -> list[tuple[str, str]]:
-        """Return [(display_label, dir_key), ...] for opened/cached apps and /SYSTEM32/APPS/ on device."""
-        out: list[tuple[str, str]] = []
-        seen_dirs: set[str] = set()
+        """Return [(display_label, dir_key), ...] grouped with a separator and ● on the active app."""
         cache = getattr(self, "_app_bundle_cache", {})
+        active_dir = getattr(self, "_loaded_app_dir", None)
+        dev_items: list[tuple[str, str]] = []
+        local_items: list[tuple[str, str]] = []
+        seen_dirs: set[str] = set()
+
         for dkey, info in cache.items():
-            tag = "device" if info.get("is_device") else "local"
-            out.append((f"{info.get('app_name', dkey)} ({tag})", dkey))
+            name = info.get("app_name", dkey)
+            is_act = (dkey == active_dir)
+            prefix = "● " if is_act else "   "
+            if info.get("is_device"):
+                dev_items.append((f"{prefix}{name} (device)", dkey))
+            else:
+                local_items.append((f"{prefix}{name} (local)", dkey))
             seen_dirs.add(dkey)
+
         for ent in getattr(self, "_device_entries", []):
             if ent.is_dir and ent.path.startswith("/SYSTEM32/APPS/"):
                 rest = ent.path[len("/SYSTEM32/APPS/"):]
                 if rest and "/" not in rest and ent.path not in seen_dirs:
-                    out.append((f"{ent.name} (device)", ent.path))
+                    is_act = (ent.path == active_dir)
+                    prefix = "● " if is_act else "   "
+                    dev_items.append((f"{prefix}{ent.name} (device)", ent.path))
                     seen_dirs.add(ent.path)
+
+        out: list[tuple[str, str]] = []
+        out.extend(dev_items)
+        if dev_items and local_items:
+            out.append(("────────────────", "__sep__"))
+        out.extend(local_items)
+        if not out:
+            cur = self.app_project.app_name or "MyZenoApp"
+            out.append((f"● {cur}", "__current__"))
         return out
 
     def switch_to_app(self, dir_key: str, code_override: Optional[str] = None):

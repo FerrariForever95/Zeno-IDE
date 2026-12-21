@@ -200,6 +200,9 @@ class BlocksEditorPanel(ttk.Frame):
         _register_zeno_blocks()
 
         self.project = sp.Project()
+        self.project.variables = []
+        self.project.var_init = {}
+        self.project.lists = []
         self.renderer = sp.Renderer(self.project)
         self.anim = sp.Animator(self)
         self.undo_stack: list[str] = []
@@ -623,6 +626,8 @@ class BlocksEditorPanel(ttk.Frame):
     def get_generated_code(self) -> str:
         import re
         f = self.project.files[0]
+        if not f.scripts:
+            return ""
         cg = sp.CodeGen(self.project, f)
         raw = cg.generate().strip()
         if raw.startswith('"""'):
@@ -678,16 +683,17 @@ class BlocksEditorPanel(ttk.Frame):
                 if lines:
                     extra_funcs.append("\n".join(lines))
 
+        if not any(s.spec.id == "event_start" for s in f.scripts):
+            raw = re.sub(
+                r'def blocks_logic\(\):\s*\n\s*"""Everything under the green flag\."""\s*\n\s*pass\s*',
+                '',
+                raw,
+            ).strip()
+
         if extra_funcs:
             raw = re.sub(
                 r"\n*# \d+ scripts? in this tab (?:is|are) not connected to a hat\n# block, so (?:it was|they were) not included\.\s*",
                 "\n",
-                raw,
-            ).strip()
-            # If blocks_logic() is just an empty pass stub, omit it so only user's functions remain
-            raw = re.sub(
-                r'def blocks_logic\(\):\s*\n\s*"""Everything under the green flag\."""\s*\n\s*pass\s*',
-                '',
                 raw,
             ).strip()
 

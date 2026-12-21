@@ -76,6 +76,11 @@ def _register_zeno_blocks():
     sp.B("zeno_sleep_ms", "control", "stack",
          "wait %n(ms,100) ms",
          code="time.sleep_ms(int({ms}))", imports=("import time",))
+    sp.B("zeno_while_running", "control", "c",
+         "while app running",
+         code="while running:\n    active_screen.poll()\n    {BODY0}\n    time.sleep_ms(20)",
+         imports=("import time",),
+         tip="Loop while app is running and poll UI widgets each frame.")
     sp.B("zeno_color565", "zeno_gfx", "reporter",
          "rgb(%n(r,255), %n(g,0), %n(b,0))",
          code="gfx.color565(int({r}), int({g}), int({b}))", imports=gfx_imp)
@@ -86,9 +91,9 @@ def _register_zeno_blocks():
 
     if "zeno_main_loop" not in sp.SPECS:
         sp.B("zeno_main_loop", "events", "hat",
-             "main (auto-poll UI)",
+             "main",
              code="def main():\n    {BODY0}",
-             tip="Runs inside main() alongside automatic active_screen.poll(). Call your functions here.")
+             tip="Entry point: runs after building screens. Snap blocks or 'while app running' underneath.")
     if "zeno_switch_screen" not in sp.SPECS:
         sp.B("zeno_switch_screen", "zeno_ui", "stack",
              "switch screen %s(name,Screen1)",

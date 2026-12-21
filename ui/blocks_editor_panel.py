@@ -26,6 +26,11 @@ def _register_zeno_blocks():
         sp.CAT_ORDER.insert(1, "zeno_ui")
         sp.PALETTE.setdefault("zeno_ui", [])
 
+    if "hardware" not in sp.CATS:
+        sp.CATS["hardware"] = {"name": "Hardware", "color": "#00897B", "dark": "#00695C"}
+        sp.CAT_ORDER.insert(2, "hardware")
+        sp.PALETTE.setdefault("hardware", [])
+
     if "zeno_clear" in sp.SPECS:
         return
 
@@ -80,9 +85,9 @@ def _register_zeno_blocks():
 
     if "zeno_main_loop" not in sp.SPECS:
         sp.B("zeno_main_loop", "events", "hat",
-             "main loop (auto-poll widgets)",
-             code="def zeno_main_tick():\n    {BODY0}",
-             tip="Runs every frame inside main() alongside automatic widget/touch polling.")
+             "main (auto-poll UI)",
+             code="def main_loop():\n    {BODY0}",
+             tip="Runs inside main() alongside automatic active_screen.poll(). Call your functions here.")
     if "zeno_def_fn" not in sp.SPECS:
         sp.B("zeno_def_fn", "functions", "hat",
              "define %r(name,my_func) ()",
@@ -103,11 +108,57 @@ def _register_zeno_blocks():
              "call %r(fn,my_func) (%r(args,1, 2))",
              code="{fn}({args})",
              tip="Call a function with parameters/arguments.")
-    if "zeno_return" not in sp.SPECS:
-        sp.B("zeno_return", "functions", "stack",
-             "return %r(val,0)",
-             code="return {val}",
-             tip="Return a value from a function.")
+
+    if "zeno_hw_rgb_set" not in sp.SPECS:
+        rgb_imps = ("from machine import Pin", "import neopixel", "import time")
+        rgb_helper = (
+            "_rgb_np = neopixel.NeoPixel(Pin(48, Pin.OUT), 1)\n"
+            "_last_rgb = None\n"
+            "_last_rgb_ms = 0\n\n"
+            "def _rgb_clamp_u8(v):\n"
+            "    v = int(round(float(v)))\n"
+            "    return 0 if v < 0 else (255 if v > 255 else v)\n\n"
+            "def _rgb_pct_u8(pct):\n"
+            "    try:\n"
+            "        p = float(pct)\n"
+            "    except Exception:\n"
+            "        p = 0.0\n"
+            "    p = 0.0 if p < 0.0 else (100.0 if p > 100.0 else p)\n"
+            "    return int(round((p / 100.0) * 255))\n\n"
+            "def _rgb_led_write(r, g, b, pct=False, force=False):\n"
+            "    global _last_rgb, _last_rgb_ms\n"
+            "    rgb = (_rgb_pct_u8(r), _rgb_pct_u8(g), _rgb_pct_u8(b)) if pct else (_rgb_clamp_u8(r), _rgb_clamp_u8(g), _rgb_clamp_u8(b))\n"
+            "    now = time.ticks_ms()\n"
+            "    if not force and rgb == _last_rgb:\n"
+            "        return\n"
+            "    if not force and time.ticks_diff(now, _last_rgb_ms) < 40:\n"
+            "        return\n"
+            "    _rgb_np[0] = rgb\n"
+            "    _rgb_np.write()\n"
+            "    _last_rgb = rgb\n"
+            "    _last_rgb_ms = now\n\n"
+            "def _rgb_led_off():\n"
+            "    _rgb_np[0] = (0, 0, 0)\n"
+            "    try:\n"
+            "        _rgb_np.write()\n"
+            "    except Exception:\n"
+            "        pass"
+        )
+        sp.B("zeno_hw_rgb_set", "hardware", "stack",
+             "RGB LED (Pin 48) R %n(r,255) G %n(g,0) B %n(b,0)",
+             code="_rgb_led_write({r}, {g}, {b}, pct=False)",
+             imports=rgb_imps, helpers=(rgb_helper,),
+             tip="Set onboard RGB LED (Pin 48 only) using 0-255 values.")
+        sp.B("zeno_hw_rgb_pct", "hardware", "stack",
+             "RGB LED % (Pin 48) R %n(r,0) G %n(g,0) B %n(b,0)",
+             code="_rgb_led_write({r}, {g}, {b}, pct=True)",
+             imports=rgb_imps, helpers=(rgb_helper,),
+             tip="Set onboard RGB LED (Pin 48 only) using 0-100% slider values (40ms rate-limited).")
+        sp.B("zeno_hw_rgb_off", "hardware", "stack",
+             "RGB LED off (Pin 48)",
+             code="_rgb_led_off()",
+             imports=rgb_imps, helpers=(rgb_helper,),
+             tip="Turn off the onboard RGB LED (Pin 48).")
 
 
 def _safe_ident(name: str, fallback: str = "widget") -> str:
@@ -514,6 +565,7 @@ class BlocksEditorPanel(ttk.Frame):
         # Also emit top-level hat/C-blocks (zeno_def_fn, zeno_def_fn_params, zeno_main_loop, zeno_ui::*::on_event)
         extra_funcs: list[str] = []
         extra_imports: list[str] = []
+        extra_helpers: list[str] = []
         for script in f.scripts:
             sid = script.spec.id
             if sid in ("zeno_def_fn", "zeno_def_fn_params", "zeno_main_loop"):
@@ -522,7 +574,7 @@ class BlocksEditorPanel(ttk.Frame):
                 if not body_lines:
                     body_lines = ["pass"]
                 if sid == "zeno_main_loop":
-                    header = "def zeno_main_tick():"
+                    header = "def main_loop():"
                 elif sid == "zeno_def_fn_params":
                     fn_name = str(script.values.get("name", "my_func")).strip() or "my_func"
                     params = str(script.values.get("params", "")).strip()
@@ -533,6 +585,9 @@ class BlocksEditorPanel(ttk.Frame):
                 for imp in fn_cg.imports:
                     if imp not in raw and imp not in extra_imports:
                         extra_imports.append(imp)
+                for h in fn_cg.helpers:
+                    if h not in raw and h not in extra_helpers:
+                        extra_helpers.append(h)
                 extra_funcs.append("\n".join([header] + [f"    {ln}" for ln in body_lines]))
             elif sid.startswith("zeno_ui::") and sid.endswith("::on_event"):
                 fn_cg = sp.CodeGen(self.project, f)
@@ -540,6 +595,9 @@ class BlocksEditorPanel(ttk.Frame):
                 for imp in fn_cg.imports:
                     if imp not in raw and imp not in extra_imports:
                         extra_imports.append(imp)
+                for h in fn_cg.helpers:
+                    if h not in raw and h not in extra_helpers:
+                        extra_helpers.append(h)
                 if lines:
                     extra_funcs.append("\n".join(lines))
 
@@ -556,6 +614,8 @@ class BlocksEditorPanel(ttk.Frame):
                 raw,
             ).strip()
 
+        if extra_helpers:
+            raw = "\n\n".join(extra_helpers) + ("\n\n" + raw if raw else "")
         if extra_imports:
             raw = "\n".join(extra_imports) + ("\n\n" + raw if raw else "")
         if extra_funcs:

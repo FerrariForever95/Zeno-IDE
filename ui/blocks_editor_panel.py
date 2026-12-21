@@ -395,6 +395,21 @@ class BlocksEditorPanel(ttk.Frame):
             wname = _safe_ident(getattr(w, "name", "widget"))
             wtype = getattr(w, "type", "Widget")
 
+            if wtype == "Keyboard":
+                for mname, lbl, code_tpl in (
+                    ("open", f"{wname}.open()", f"{wname}.open()"),
+                    ("close", f"{wname}.close()", f"{wname}.close()"),
+                    ("clear_buffer", f"{wname}.clear_buffer()", f"{wname}.clear_buffer()"),
+                ):
+                    bid = f"zeno_ui::{wname}::{mname}"
+                    sp.B(bid, "zeno_ui", "stack", lbl, code=code_tpl, dynamic=True)
+                    self._zeno_ui_spec_ids.append(bid)
+                bid_buf = f"zeno_ui::{wname}::get_buffer"
+                sp.B(bid_buf, "zeno_ui", "reporter", f"{wname}.get_buffer()",
+                     code=f"{wname}.get_buffer()", dynamic=True)
+                self._zeno_ui_spec_ids.append(bid_buf)
+                continue
+
             if wtype in ("Button", "Toggle", "Checkbox", "Slider", "List", "Dropdown", "Tabs"):
                 bid_ev = f"zeno_ui::{wname}::on_event"
                 sp.B(bid_ev, "zeno_ui", "c", f"when {wname} event",
@@ -407,7 +422,7 @@ class BlocksEditorPanel(ttk.Frame):
                  code=f"{wname}.draw()", dynamic=True)
             self._zeno_ui_spec_ids.append(bid_draw)
 
-            if wtype in ("Button", "Label", "Card"):
+            if wtype in ("Button", "Label"):
                 bid_txt = f"zeno_ui::{wname}::set_text"
                 sp.B(bid_txt, "zeno_ui", "stack", f"{wname} set text %s(text,Hello)",
                      code=f"{wname}.set_text({{text}})", dynamic=True)
@@ -421,28 +436,15 @@ class BlocksEditorPanel(ttk.Frame):
                 sp.B(bid_get, "zeno_ui", "reporter", f"{wname}.value",
                      code=f"{wname}.value", dynamic=True)
                 self._zeno_ui_spec_ids.append(bid_get)
-            if wtype in ("Dropdown", "List"):
+            if wtype in ("Dropdown", "List", "Tabs"):
                 bid_sel = f"zeno_ui::{wname}::selected"
                 sp.B(bid_sel, "zeno_ui", "reporter", f"{wname}.selected",
                      code=f"{wname}.selected", dynamic=True)
                 self._zeno_ui_spec_ids.append(bid_sel)
-                bid_idx = f"zeno_ui::{wname}::set_index"
-                sp.B(bid_idx, "zeno_ui", "stack", f"{wname} select %n(idx,0)",
-                     code=f"{wname}.set_selected({{idx}})", dynamic=True)
-                self._zeno_ui_spec_ids.append(bid_idx)
-            if wtype == "Tabs":
-                bid_tab = f"zeno_ui::{wname}::active"
-                sp.B(bid_tab, "zeno_ui", "reporter", f"{wname}.active",
-                     code=f"{wname}.active", dynamic=True)
-                self._zeno_ui_spec_ids.append(bid_tab)
-                bid_stab = f"zeno_ui::{wname}::set_tab"
-                sp.B(bid_stab, "zeno_ui", "stack", f"{wname} tab %n(idx,0)",
-                     code=f"{wname}.set_active({{idx}})", dynamic=True)
-                self._zeno_ui_spec_ids.append(bid_stab)
             if wtype == "Chart":
-                bid_pt = f"zeno_ui::{wname}::add_point"
-                sp.B(bid_pt, "zeno_ui", "stack", f"{wname} add point %n(val,50)",
-                     code=f"{wname}.add_point({{val}})", dynamic=True)
+                bid_pt = f"zeno_ui::{wname}::push"
+                sp.B(bid_pt, "zeno_ui", "stack", f"{wname} push %n(val,50)",
+                     code=f"{wname}.push({{val}})", dynamic=True)
                 self._zeno_ui_spec_ids.append(bid_pt)
 
         if hasattr(self, "palette"):

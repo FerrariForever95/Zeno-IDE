@@ -2657,7 +2657,11 @@ class UIStudioPanel(ttk.Frame):
             self._sync_to_project()
 
     def _open_app_deploy(self):
-        code = self.generate_code()
+        code = (
+            self.app_project.script_code
+            if (self._scripter_mode and self._has_external_script_edits())
+            else self.generate_code()
+        )
         app_name = self.app_name_var.get().strip() or "MyZenoApp"
         dev = self.device_provider() if self.device_provider else None
         AppDeployDialog(

@@ -74,6 +74,11 @@ def _register_zeno_blocks():
          "rgb(%n(r,255), %n(g,0), %n(b,0))",
          code="gfx.color565(int({r}), int({g}), int({b}))", imports=gfx_imp)
 
+    if "zeno_main_loop" not in sp.SPECS:
+        sp.B("zeno_main_loop", "events", "c",
+             "main loop (with polling)",
+             code="def zeno_main_tick():\n    {BODY0}",
+             tip="Runs every frame inside main() alongside active_screen.poll(). Call your functions here.")
     if "zeno_def_fn" not in sp.SPECS:
         sp.B("zeno_def_fn", "functions", "c",
              "define %r(name,my_func) ()",
@@ -492,7 +497,7 @@ class BlocksEditorPanel(ttk.Frame):
         extra_imports: list[str] = []
         for script in f.scripts:
             sid = script.spec.id
-            if sid == "zeno_def_fn" or (sid.startswith("zeno_ui::") and sid.endswith("::on_event")):
+            if sid in ("zeno_def_fn", "zeno_main_loop") or (sid.startswith("zeno_ui::") and sid.endswith("::on_event")):
                 fn_cg = sp.CodeGen(self.project, f)
                 lines = fn_cg.stack(script)
                 for imp in fn_cg.imports:

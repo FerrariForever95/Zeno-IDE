@@ -2622,6 +2622,7 @@ class UIStudioPanel(ttk.Frame):
             "    while running:",
             "        active_screen.poll()",
             *(["        for _kb in _keyboards:\n            _kb.check_touch()"] if has_keyboard else []),
+            *(["        zeno_main_tick()"] if "def zeno_main_tick(" in block_code else []),
             "        time.sleep_ms(20)",
             "",
             "    active_screen.close(animate=False)",

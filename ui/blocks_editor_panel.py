@@ -679,6 +679,16 @@ class BlocksEditorPanel(ttk.Frame):
         extra_funcs: list[str] = []
         extra_imports: list[str] = []
         extra_helpers: list[str] = []
+        def _collect_cg(cg_obj):
+            for imp in cg_obj.imports:
+                imp_line = imp if imp.startswith(("import ", "from ")) else f"import {imp}"
+                if imp_line not in raw and imp_line not in extra_imports:
+                    extra_imports.append(imp_line)
+            for h in cg_obj.helpers:
+                h_src = sp.HELPERS.get(h, h).strip("\n")
+                if h_src and h_src not in raw and h_src not in extra_helpers:
+                    extra_helpers.append(h_src)
+
         for script in f.scripts:
             sid = script.spec.id
             if sid == "zeno_global_var":
@@ -706,12 +716,7 @@ class BlocksEditorPanel(ttk.Frame):
                 g_used = [g for g in fn_cg.globals_used(body_root) if g not in param_names]
                 if g_used and body_lines != ["pass"]:
                     body_lines.insert(0, "global " + ", ".join(g_used))
-                for imp in fn_cg.imports:
-                    if imp not in raw and imp not in extra_imports:
-                        extra_imports.append(imp)
-                for h in fn_cg.helpers:
-                    if h not in raw and h not in extra_helpers:
-                        extra_helpers.append(h)
+                _collect_cg(fn_cg)
                 extra_funcs.append("\n".join([header] + [f"    {ln}" for ln in body_lines]))
             elif sid.startswith("zeno_ui::") and sid.endswith("::on_event"):
                 fn_cg = sp.CodeGen(self.project, f)
@@ -720,12 +725,7 @@ class BlocksEditorPanel(ttk.Frame):
                 lines = fn_cg.stack(script)
                 if lines and g_used:
                     lines.insert(1, "    global " + ", ".join(g_used))
-                for imp in fn_cg.imports:
-                    if imp not in raw and imp not in extra_imports:
-                        extra_imports.append(imp)
-                for h in fn_cg.helpers:
-                    if h not in raw and h not in extra_helpers:
-                        extra_helpers.append(h)
+                _collect_cg(fn_cg)
                 if lines:
                     extra_funcs.append("\n".join(lines))
 

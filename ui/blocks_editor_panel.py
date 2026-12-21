@@ -79,20 +79,20 @@ def _register_zeno_blocks():
          tip="Returns calibrated (x, y) touch tuple or None.")
 
     if "zeno_main_loop" not in sp.SPECS:
-        sp.B("zeno_main_loop", "events", "c",
+        sp.B("zeno_main_loop", "events", "hat",
              "main loop (auto-poll widgets)",
              code="def zeno_main_tick():\n    {BODY0}",
              tip="Runs every frame inside main() alongside automatic widget/touch polling.")
     if "zeno_def_fn" not in sp.SPECS:
-        sp.B("zeno_def_fn", "functions", "c",
+        sp.B("zeno_def_fn", "functions", "hat",
              "define %r(name,my_func) ()",
              code="def {name}():\n    {BODY0}",
-             tip="Define a reusable Python function (snap blocks inside).")
+             tip="Define a reusable Python function (snap blocks underneath).")
     if "zeno_def_fn_params" not in sp.SPECS:
-        sp.B("zeno_def_fn_params", "functions", "c",
+        sp.B("zeno_def_fn_params", "functions", "hat",
              "define %r(name,my_func) (%r(params,a, b))",
              code="def {name}({params}):\n    {BODY0}",
-             tip="Define a Python function with parameters.")
+             tip="Define a Python function with parameters (snap blocks underneath).")
     if "zeno_call_fn" not in sp.SPECS:
         sp.B("zeno_call_fn", "functions", "stack",
              "call %r(fn,my_func) ()",
@@ -511,12 +511,30 @@ class BlocksEditorPanel(ttk.Frame):
             flags=re.MULTILINE,
         ).strip()
 
-        # Also emit top-level zeno_def_fn and zeno_ui::*::on_event C-blocks
+        # Also emit top-level hat/C-blocks (zeno_def_fn, zeno_def_fn_params, zeno_main_loop, zeno_ui::*::on_event)
         extra_funcs: list[str] = []
         extra_imports: list[str] = []
         for script in f.scripts:
             sid = script.spec.id
-            if sid in ("zeno_def_fn", "zeno_def_fn_params", "zeno_main_loop") or (sid.startswith("zeno_ui::") and sid.endswith("::on_event")):
+            if sid in ("zeno_def_fn", "zeno_def_fn_params", "zeno_main_loop"):
+                fn_cg = sp.CodeGen(self.project, f)
+                body_lines = fn_cg.stack(script.next) if script.spec.shape == "hat" else fn_cg.stack(script.branches[0] if script.branches else None)
+                if not body_lines:
+                    body_lines = ["pass"]
+                if sid == "zeno_main_loop":
+                    header = "def zeno_main_tick():"
+                elif sid == "zeno_def_fn_params":
+                    fn_name = str(script.values.get("name", "my_func")).strip() or "my_func"
+                    params = str(script.values.get("params", "")).strip()
+                    header = f"def {fn_name}({params}):"
+                else:
+                    fn_name = str(script.values.get("name", "my_func")).strip() or "my_func"
+                    header = f"def {fn_name}():"
+                for imp in fn_cg.imports:
+                    if imp not in raw and imp not in extra_imports:
+                        extra_imports.append(imp)
+                extra_funcs.append("\n".join([header] + [f"    {ln}" for ln in body_lines]))
+            elif sid.startswith("zeno_ui::") and sid.endswith("::on_event"):
                 fn_cg = sp.CodeGen(self.project, f)
                 lines = fn_cg.stack(script)
                 for imp in fn_cg.imports:

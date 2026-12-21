@@ -254,23 +254,39 @@ class BlocksEditorPanel(ttk.Frame):
         self._paned = paned
         self._sashes_done = False
 
-        left = tk.Frame(paned, bg=sp.UI["panel"], width=440)
-        left_nav = tk.Frame(left, bg=sp.UI["panel"], width=128)
+        left = tk.Frame(paned, bg=sp.UI["panel"], width=470)
+        left_nav = ttk.Panedwindow(left, orient="vertical", width=164)
         left_nav.pack(side="left", fill="y")
-        left_nav.pack_propagate(False)
 
-        self.categories = sp.CategoryStrip(left_nav, self)
-        self.categories.pack(side="top", fill="both", expand=True)
+        cat_wrap = tk.Frame(left_nav, bg=sp.UI["panel"])
+        cat_wrap.rowconfigure(0, weight=1)
+        cat_wrap.columnconfigure(0, weight=1)
+        self.categories = sp.CategoryStrip(cat_wrap, self)
+        self.categories.grid(row=0, column=0, sticky="nsew")
+        cat_sb = ttk.Scrollbar(cat_wrap, orient="vertical", command=self.categories.yview)
+        cat_sb.grid(row=0, column=1, sticky="ns")
+        self.categories.configure(yscrollcommand=cat_sb.set)
+        self.categories.bind("<Configure>", lambda _e: self.categories.configure(
+            scrollregion=(0, 0, 140, len(sp.CAT_ORDER) * sp.CategoryStrip.ITEM_H + 12)
+        ), add="+")
+        self.categories.bind("<Button-4>", lambda _e: self.categories.yview_scroll(-2, "units"))
+        self.categories.bind("<Button-5>", lambda _e: self.categories.yview_scroll(2, "units"))
+        left_nav.add(cat_wrap, weight=3)
 
         # MIT App Inventor-style Screen & Components tree under categories
         comp_box = ttk.Frame(left_nav, padding=(2, 4))
-        comp_box.pack(side="bottom", fill="x")
-        ttk.Label(comp_box, text="Screen & UI", font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=2)
-        self._comp_tree = ttk.Treeview(comp_box, show="tree", height=7, selectmode="browse")
-        self._comp_tree.pack(fill="x", expand=True)
+        comp_box.rowconfigure(1, weight=1)
+        comp_box.columnconfigure(0, weight=1)
+        ttk.Label(comp_box, text="Screen & UI", font=("Segoe UI", 8, "bold")).grid(row=0, column=0, sticky="w", padx=2)
+        self._comp_tree = ttk.Treeview(comp_box, show="tree", height=8, selectmode="browse")
+        self._comp_tree.grid(row=1, column=0, sticky="nsew")
+        comp_sb = ttk.Scrollbar(comp_box, orient="vertical", command=self._comp_tree.yview)
+        comp_sb.grid(row=1, column=1, sticky="ns")
+        self._comp_tree.configure(yscrollcommand=comp_sb.set)
         self._comp_tree_map: dict[str, str] = {}
         self._selected_component: Optional[str] = None
         self._comp_tree.bind("<<TreeviewSelect>>", self._on_comp_tree_select)
+        left_nav.add(comp_box, weight=2)
 
         self.palette = sp.PaletteView(left, self)
         self.palette.pack(side="left", fill="both", expand=True)
@@ -356,7 +372,7 @@ class BlocksEditorPanel(ttk.Frame):
             w = self._paned.winfo_width()
             if w < 500:
                 return
-            left_w = min(430, max(360, int(w * 0.30)))
+            left_w = min(490, max(420, int(w * 0.33)))
             right_w = min(380, max(300, int(w * 0.25)))
             self._paned.sashpos(0, left_w)
             self._paned.sashpos(1, w - right_w)

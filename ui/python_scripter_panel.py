@@ -97,7 +97,7 @@ class PythonScripterPanel(ttk.Frame):
         self.connect_btn = ttk.Button(row1, text="Connect", style="Accent.TButton", command=self._toggle_connect)
         self.connect_btn.pack(side="left", padx=6)
 
-        self.interrupt_on_connect_var = tk.BooleanVar(value=True)
+        self.interrupt_on_connect_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(
             row1,
             text="Ctrl+C on Connect",

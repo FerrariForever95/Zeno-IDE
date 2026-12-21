@@ -16,20 +16,21 @@ import third_party.scratchpy.scratchpy_studio as sp
 
 def _register_zeno_blocks():
     """Register Zeno OS Graphics.py and UI Studio categories/blocks in ScratchPy."""
-    if "zeno_gfx" not in sp.CATS:
-        sp.CATS["zeno_gfx"] = {"name": "Zeno GFX", "color": "#9966FF", "dark": "#774DCB"}
-        sp.CAT_ORDER.insert(0, "zeno_gfx")
-        sp.PALETTE.setdefault("zeno_gfx", [])
+    sp.CATS["zeno_gfx"] = {"name": "Zeno GFX", "color": "#7E57C2", "dark": "#5E35B1"}
+    sp.CATS["zeno_ui"] = {"name": "Screen / UI", "color": "#0288D1", "dark": "#0277BD"}
+    sp.CATS["hardware"] = {"name": "Hardware", "color": "#00897B", "dark": "#00695C"}
+    sp.CATS["events"].update({"color": "#E6A100", "dark": "#C68400"})
+    sp.CATS["control"].update({"color": "#F57C00", "dark": "#E65100"})
+    sp.CATS["operators"].update({"color": "#43A047", "dark": "#2E7D32"})
+    sp.CATS["text"].update({"color": "#D81B60", "dark": "#AD1457"})
+    sp.CATS["variables"].update({"color": "#EF6C00", "dark": "#D84315"})
+    sp.CATS["lists"].update({"color": "#E64A19", "dark": "#BF360C"})
+    sp.CATS["functions"].update({"name": "Functions", "color": "#8E24AA", "dark": "#6A1B9A"})
 
-    if "zeno_ui" not in sp.CATS:
-        sp.CATS["zeno_ui"] = {"name": "Zeno UI", "color": "#FF6680", "dark": "#E64D66"}
-        sp.CAT_ORDER.insert(1, "zeno_ui")
-        sp.PALETTE.setdefault("zeno_ui", [])
-
-    if "hardware" not in sp.CATS:
-        sp.CATS["hardware"] = {"name": "Hardware", "color": "#00897B", "dark": "#00695C"}
-        sp.CAT_ORDER.insert(2, "hardware")
-        sp.PALETTE.setdefault("hardware", [])
+    for i, c in enumerate(("zeno_gfx", "zeno_ui", "hardware")):
+        if c not in sp.CAT_ORDER:
+            sp.CAT_ORDER.insert(i, c)
+        sp.PALETTE.setdefault(c, [])
 
     if "zeno_clear" in sp.SPECS:
         return
@@ -86,8 +87,13 @@ def _register_zeno_blocks():
     if "zeno_main_loop" not in sp.SPECS:
         sp.B("zeno_main_loop", "events", "hat",
              "main (auto-poll UI)",
-             code="def main_loop():\n    {BODY0}",
+             code="def main():\n    {BODY0}",
              tip="Runs inside main() alongside automatic active_screen.poll(). Call your functions here.")
+    if "zeno_switch_screen" not in sp.SPECS:
+        sp.B("zeno_switch_screen", "zeno_ui", "stack",
+             "switch screen %s(name,Screen1)",
+             code="switch_screen({name})",
+             tip="Switch to another UI Studio screen.")
     if "zeno_def_fn" not in sp.SPECS:
         sp.B("zeno_def_fn", "functions", "hat",
              "define %r(name,my_func) ()",
@@ -218,7 +224,6 @@ class BlocksEditorPanel(ttk.Frame):
         ).pack(side="left", padx=(0, 10))
 
         ttk.Button(bar, text="Sync UI Components", command=self._handle_sync).pack(side="left", padx=2)
-        ttk.Button(bar, text="+ Make Function", command=self.make_function).pack(side="left", padx=2)
         ttk.Button(bar, text="Undo", command=self.undo).pack(side="left", padx=2)
         ttk.Button(bar, text="Clean Up", command=lambda: self.workspace.cleanup()).pack(side="left", padx=2)
         ttk.Button(bar, text="−", width=3, command=lambda: self._zoom(-0.1)).pack(side="left", padx=(6, 1))
@@ -249,9 +254,24 @@ class BlocksEditorPanel(ttk.Frame):
         self._paned = paned
         self._sashes_done = False
 
-        left = tk.Frame(paned, bg=sp.UI["panel"], width=420)
-        self.categories = sp.CategoryStrip(left, self)
-        self.categories.pack(side="left", fill="y")
+        left = tk.Frame(paned, bg=sp.UI["panel"], width=440)
+        left_nav = tk.Frame(left, bg=sp.UI["panel"], width=128)
+        left_nav.pack(side="left", fill="y")
+        left_nav.pack_propagate(False)
+
+        self.categories = sp.CategoryStrip(left_nav, self)
+        self.categories.pack(side="top", fill="both", expand=True)
+
+        # MIT App Inventor-style Screen & Components tree under categories
+        comp_box = ttk.Frame(left_nav, padding=(2, 4))
+        comp_box.pack(side="bottom", fill="x")
+        ttk.Label(comp_box, text="Screen & UI", font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=2)
+        self._comp_tree = ttk.Treeview(comp_box, show="tree", height=7, selectmode="browse")
+        self._comp_tree.pack(fill="x", expand=True)
+        self._comp_tree_map: dict[str, str] = {}
+        self._selected_component: Optional[str] = None
+        self._comp_tree.bind("<<TreeviewSelect>>", self._on_comp_tree_select)
+
         self.palette = sp.PaletteView(left, self)
         self.palette.pack(side="left", fill="both", expand=True)
         paned.add(left, weight=0)
@@ -277,17 +297,33 @@ class BlocksEditorPanel(ttk.Frame):
         self._update_preview()
 
     def _install_separate_category_lists(self):
-        """Show only the selected category in the palette instead of one combined list."""
+        """Show only the selected category or Screen/UI component in the palette."""
         pal = self.palette
         orig_spec_ids = pal.spec_ids
+        orig_cat_items = pal.category_items
+
+        def category_items_clean(cat: str):
+            items = orig_cat_items(cat)
+            if cat == "functions":
+                items = [it for it in items if not (it[0] == "button" and it[1][0] == "Make a Block")]
+            return items
 
         def spec_ids_separate():
             if pal.query():
                 return orig_spec_ids()
+            comp = getattr(self, "_selected_component", None)
+            if comp == "__screen__":
+                return [("block", bid) for bid in ("zeno_main_loop", "zeno_switch_screen", "zeno_clear") if bid in sp.SPECS]
+            if comp:
+                prefix = f"zeno_ui::{comp}::"
+                return [("block", bid) for bid in sp.PALETTE.get("zeno_ui", []) if bid.startswith(prefix) and bid in sp.SPECS]
             cat = pal.category if pal.category in sp.CATS else sp.CAT_ORDER[0]
-            return pal.category_items(cat)
+            return category_items_clean(cat)
 
         def show_category_separate(cat: str, animate: bool = True):
+            self._selected_component = None
+            if hasattr(self, "_comp_tree"):
+                self._comp_tree.selection_remove(*self._comp_tree.selection())
             pal.category = cat
             pal.rebuild()
             try:
@@ -295,8 +331,22 @@ class BlocksEditorPanel(ttk.Frame):
             except Exception:
                 pass
 
+        pal.category_items = category_items_clean
         pal.spec_ids = spec_ids_separate
         pal.show_category = show_category_separate
+
+    def _on_comp_tree_select(self, _event=None):
+        sel = self._comp_tree.selection()
+        if not sel:
+            return
+        target = self._comp_tree_map.get(sel[0])
+        if target:
+            self._selected_component = target
+            self.palette.rebuild()
+            try:
+                self.palette.canvas.yview_moveto(0.0)
+            except Exception:
+                pass
 
     def _init_sashes(self):
         if getattr(self, "_sashes_done", False):
@@ -522,6 +572,17 @@ class BlocksEditorPanel(ttk.Frame):
                      code=f"{wname}.push({{val}})", dynamic=True)
                 self._zeno_ui_spec_ids.append(bid_pt)
 
+        if hasattr(self, "_comp_tree"):
+            self._comp_tree.delete(*self._comp_tree.get_children())
+            self._comp_tree_map.clear()
+            scr_id = self._comp_tree.insert("", "end", text="📱 Screen1", open=True)
+            self._comp_tree_map[scr_id] = "__screen__"
+            for w in widgets:
+                wn = _safe_ident(getattr(w, "name", "widget"))
+                wt = getattr(w, "type", "Widget")
+                cid = self._comp_tree.insert(scr_id, "end", text=f"[{wt[:3]}] {wn}")
+                self._comp_tree_map[cid] = wn
+
         if hasattr(self, "palette"):
             self.palette.rebuild()
 
@@ -574,7 +635,7 @@ class BlocksEditorPanel(ttk.Frame):
                 if not body_lines:
                     body_lines = ["pass"]
                 if sid == "zeno_main_loop":
-                    header = "def main_loop():"
+                    header = "def main():"
                 elif sid == "zeno_def_fn_params":
                     fn_name = str(script.values.get("name", "my_func")).strip() or "my_func"
                     params = str(script.values.get("params", "")).strip()

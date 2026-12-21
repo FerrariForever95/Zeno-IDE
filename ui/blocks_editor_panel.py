@@ -145,20 +145,20 @@ def _register_zeno_blocks():
             "        pass"
         )
         sp.B("zeno_hw_rgb_set", "hardware", "stack",
-             "RGB LED (Pin 48) R %n(r,255) G %n(g,0) B %n(b,0)",
+             "RGB LED R %n(r,255) G %n(g,0) B %n(b,0)",
              code="_rgb_led_write({r}, {g}, {b}, pct=False)",
              imports=rgb_imps, helpers=(rgb_helper,),
-             tip="Set onboard RGB LED (Pin 48 only) using 0-255 values.")
+             tip="Set onboard RGB LED using 0-255 values.")
         sp.B("zeno_hw_rgb_pct", "hardware", "stack",
-             "RGB LED % (Pin 48) R %n(r,0) G %n(g,0) B %n(b,0)",
+             "RGB LED % R %n(r,0) G %n(g,0) B %n(b,0)",
              code="_rgb_led_write({r}, {g}, {b}, pct=True)",
              imports=rgb_imps, helpers=(rgb_helper,),
-             tip="Set onboard RGB LED (Pin 48 only) using 0-100% slider values (40ms rate-limited).")
+             tip="Set onboard RGB LED using 0-100% slider values (40ms rate-limited).")
         sp.B("zeno_hw_rgb_off", "hardware", "stack",
-             "RGB LED off (Pin 48)",
+             "RGB LED off",
              code="_rgb_led_off()",
              imports=rgb_imps, helpers=(rgb_helper,),
-             tip="Turn off the onboard RGB LED (Pin 48).")
+             tip="Turn off the onboard RGB LED.")
 
 
 def _safe_ident(name: str, fallback: str = "widget") -> str:
@@ -285,7 +285,7 @@ class BlocksEditorPanel(ttk.Frame):
             if pal.query():
                 return orig_spec_ids()
             cat = pal.category if pal.category in sp.CATS else sp.CAT_ORDER[0]
-            return [("section", cat)] + pal.category_items(cat)
+            return pal.category_items(cat)
 
         def show_category_separate(cat: str, animate: bool = True):
             pal.category = cat

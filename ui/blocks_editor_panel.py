@@ -99,6 +99,21 @@ def _register_zeno_blocks():
              "switch screen %s(name,Screen1)",
              code="switch_screen({name})",
              tip="Switch to another UI Studio screen.")
+    if "zeno_global_var" not in sp.SPECS:
+        sp.B("zeno_global_var", "variables", "stack",
+             "global %r(var,my_var) = %r(val,0)",
+             code="{var} = {val}",
+             tip="Define or reset a global variable.")
+    if "zeno_param_set" not in sp.SPECS:
+        sp.B("zeno_param_set", "variables", "stack",
+             "set var/param %r(name,x) = %a(val,0)",
+             code="{name} = {val}",
+             tip="Set any variable or function parameter to a value.")
+    if "zeno_param_get" not in sp.SPECS:
+        sp.B("zeno_param_get", "variables", "reporter",
+             "get %r(name,x)",
+             code="{name}",
+             tip="Read any function parameter or variable by name.")
     if "zeno_def_fn" not in sp.SPECS:
         sp.B("zeno_def_fn", "functions", "hat",
              "define %r(name,my_func) ()",
@@ -464,12 +479,21 @@ class BlocksEditorPanel(ttk.Frame):
         if not name:
             return
         ident = _safe_ident(name, "var")
+        init_val = simpledialog.askstring(
+            "Initial Value",
+            f"Initial value for '{ident}' (e.g. 0, \"text\", True):",
+            initialvalue=self.project.var_init.get(ident, "0"),
+            parent=self,
+        )
+        if init_val is None:
+            init_val = "0"
+        init_val = init_val.strip() or "0"
+        self.push_undo()
         if ident not in self.project.variables:
-            self.push_undo()
             self.project.variables.append(ident)
-            self.project.var_init.setdefault(ident, "0")
-            sp.ensure_var_spec(ident)
-            self.on_change()
+        self.project.var_init[ident] = init_val
+        sp.ensure_var_spec(ident)
+        self.on_change()
         self.palette.rebuild()
         if then:
             then(ident)
@@ -650,25 +674,38 @@ class BlocksEditorPanel(ttk.Frame):
         ).strip()
 
         # Also emit top-level hat/C-blocks (zeno_def_fn, zeno_def_fn_params, zeno_main_loop, zeno_ui::*::on_event)
+        # and top-level zeno_global_var definitions before any function
+        extra_globals: list[str] = []
         extra_funcs: list[str] = []
         extra_imports: list[str] = []
         extra_helpers: list[str] = []
         for script in f.scripts:
             sid = script.spec.id
+            if sid == "zeno_global_var":
+                g_name = _safe_ident(str(script.values.get("var", "my_var")), "my_var")
+                g_val = str(script.values.get("val", "0")).strip() or "0"
+                extra_globals.append(f"{g_name} = {g_val}")
+                continue
             if sid in ("zeno_def_fn", "zeno_def_fn_params", "zeno_main_loop"):
                 fn_cg = sp.CodeGen(self.project, f)
-                body_lines = fn_cg.stack(script.next) if script.spec.shape == "hat" else fn_cg.stack(script.branches[0] if script.branches else None)
+                body_root = script.next if script.spec.shape == "hat" else (script.branches[0] if script.branches else None)
+                body_lines = fn_cg.stack(body_root)
                 if not body_lines:
                     body_lines = ["pass"]
+                param_names: set[str] = set()
                 if sid == "zeno_main_loop":
                     header = "def main():"
                 elif sid == "zeno_def_fn_params":
                     fn_name = str(script.values.get("name", "my_func")).strip() or "my_func"
                     params = str(script.values.get("params", "")).strip()
+                    param_names = {p.strip().split("=")[0].strip() for p in params.split(",") if p.strip()}
                     header = f"def {fn_name}({params}):"
                 else:
                     fn_name = str(script.values.get("name", "my_func")).strip() or "my_func"
                     header = f"def {fn_name}():"
+                g_used = [g for g in fn_cg.globals_used(body_root) if g not in param_names]
+                if g_used and body_lines != ["pass"]:
+                    body_lines.insert(0, "global " + ", ".join(g_used))
                 for imp in fn_cg.imports:
                     if imp not in raw and imp not in extra_imports:
                         extra_imports.append(imp)
@@ -678,7 +715,11 @@ class BlocksEditorPanel(ttk.Frame):
                 extra_funcs.append("\n".join([header] + [f"    {ln}" for ln in body_lines]))
             elif sid.startswith("zeno_ui::") and sid.endswith("::on_event"):
                 fn_cg = sp.CodeGen(self.project, f)
+                body_root = script.branches[0] if script.branches else None
+                g_used = fn_cg.globals_used(body_root)
                 lines = fn_cg.stack(script)
+                if lines and g_used:
+                    lines.insert(1, "    global " + ", ".join(g_used))
                 for imp in fn_cg.imports:
                     if imp not in raw and imp not in extra_imports:
                         extra_imports.append(imp)
@@ -702,6 +743,8 @@ class BlocksEditorPanel(ttk.Frame):
                 raw,
             ).strip()
 
+        if extra_globals:
+            raw = "\n".join(extra_globals) + ("\n\n" + raw if raw else "")
         if extra_helpers:
             raw = "\n\n".join(extra_helpers) + ("\n\n" + raw if raw else "")
         if extra_imports:

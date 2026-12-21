@@ -474,7 +474,7 @@ class UIStudioPanel(ttk.Frame):
     def _switch_app_session(self, sid: str):
         if sid not in self._sessions or sid == self._active_session_id:
             return
-        self._save_current_session()
+        self.commit_pending_edits()
         self._load_app_session(sid)
 
     def _load_app_session(self, sid: str):
@@ -2669,7 +2669,18 @@ class UIStudioPanel(ttk.Frame):
         ])
         return "\n".join(lines)
 
+    def commit_pending_edits(self):
+        """Flush any in-progress widget/screen/app edits before switching tabs or levels."""
+        if getattr(self, "_syncing_project", False):
+            return
+        if self.selected is not None and getattr(self, "_insp_bindings", None):
+            self._apply_properties()
+        self._save_current_screen_meta()
+        self._sync_to_project()
+        self._save_current_session()
+
     def _on_tab_changed(self, event=None):
+        self.commit_pending_edits()
         sel = self.nb.select()
         if sel == str(self.code_tab):
             self._refresh_code_preview()

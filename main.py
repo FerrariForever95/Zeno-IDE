@@ -617,6 +617,17 @@ class ZenoIDE(tk.Tk):
         frame = self._level_frames.get(key)
         if not frame:
             return
+        prev = getattr(self, "_active_level", None)
+        if prev == "studio" and key != "studio":
+            self.ui_studio_panel.commit_pending_edits()
+        elif prev == "blocks" and key != "blocks":
+            try:
+                self.blocks_editor_panel.workspace.close_editor()
+                self.blocks_editor_panel._update_preview()
+            except Exception:
+                pass
+            self.ui_studio_panel._sync_to_project()
+
         self._active_level = key
         frame.tkraise()
         for k, btn in self._nav_buttons.items():

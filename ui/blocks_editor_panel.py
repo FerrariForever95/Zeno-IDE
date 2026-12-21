@@ -73,13 +73,13 @@ def _register_zeno_blocks():
     sp.B("zeno_draw_line", "zeno_gfx", "stack",
          f"line %n(x0,0) %n(y0,0) to %n(x1,100) %n(y1,100) %d(color,{cols_white})",
          code="gfx.draw_line({x0}, {y0}, {x1}, {y1}, {color})", imports=gfx_imp, maps=color_map)
-    sp.B("zeno_sleep_ms", "zeno_gfx", "stack",
+    sp.B("zeno_sleep_ms", "control", "stack",
          "wait %n(ms,100) ms",
          code="time.sleep_ms(int({ms}))", imports=("import time",))
     sp.B("zeno_color565", "zeno_gfx", "reporter",
          "rgb(%n(r,255), %n(g,0), %n(b,0))",
          code="gfx.color565(int({r}), int({g}), int({b}))", imports=gfx_imp)
-    sp.B("zeno_get_touch", "zeno_gfx", "reporter",
+    sp.B("zeno_get_touch", "events", "reporter",
          "touch (x, y)",
          code="gfx.get_touch()", imports=gfx_imp,
          tip="Returns calibrated (x, y) touch tuple or None.")

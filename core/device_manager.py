@@ -305,16 +305,26 @@ with open({remote_path!r}, 'rb') as f:
         if parent and parent != "/":
             self.mkdirs(parent)
 
-        self.exec_raw(f"f = open({remote_path!r}, 'wb')\nf.close()", timeout=5.0)
+        if not data:
+            self.exec_raw(f"open({remote_path!r}, 'wb').close()", timeout=5.0)
+            return
+
+        # Batch up to 4 KB per exec_raw() call (8x faster than 512 B per raw-REPL roundtrip)
         chunk_size = 512
-        for i in range(0, len(data), chunk_size):
-            b64 = base64.b64encode(data[i:i + chunk_size]).decode("ascii")
-            snippet = (
-                "import ubinascii\n"
-                f"with open({remote_path!r}, 'ab') as f:\n"
-                f"    f.write(ubinascii.a2b_base64({b64!r}))\n"
-            )
-            self.exec_raw(snippet, timeout=10.0)
+        batch_chunks = 8
+        first = True
+        for b_start in range(0, len(data), chunk_size * batch_chunks):
+            mode = "wb" if first else "ab"
+            first = False
+            lines = [
+                "import ubinascii",
+                f"with open({remote_path!r}, {mode!r}) as f:",
+            ]
+            batch = data[b_start:b_start + chunk_size * batch_chunks]
+            for i in range(0, len(batch), chunk_size):
+                b64 = base64.b64encode(batch[i:i + chunk_size]).decode("ascii")
+                lines.append(f"    f.write(ubinascii.a2b_base64({b64!r}))")
+            self.exec_raw("\n".join(lines) + "\n", timeout=15.0)
 
     def mkdirs(self, remote_dir: str):
         code = f"""
@@ -324,9 +334,16 @@ cur = ''
 for p in parts:
     cur += '/' + p
     try:
-        os.mkdir(cur)
-    except OSError:
-        pass
+        st = os.stat(cur)
+        if (st[0] & 0x4000) == 0:
+            raise OSError(cur + ' is a file, not a directory')
+    except OSError as e:
+        if 'not a directory' in str(e):
+            raise
+        try:
+            os.mkdir(cur)
+        except OSError:
+            pass
 """
         self.exec_raw(code, timeout=5.0)
 

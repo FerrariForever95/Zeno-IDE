@@ -991,6 +991,8 @@ class PythonScripterPanel(ttk.Frame):
             popup.geometry(f"+{px}+{py}")
             popup.grab_set()
 
+        cancelled = [False]
+
         def finish_ui():
             self._busy = False
             if popup is not None:
@@ -1011,10 +1013,18 @@ class PythonScripterPanel(ttk.Frame):
             if self.device.is_connected():
                 self.status_lbl.configure(text=f"● Connected: {self.device.port}", foreground="#4ec9b0")
 
+        if popup is not None:
+            def _dismiss():
+                cancelled[0] = True
+                finish_ui()
+            popup.protocol("WM_DELETE_WINDOW", _dismiss)
+
         def worker():
             try:
                 res = fn()
                 def done():
+                    if cancelled[0]:
+                        return
                     finish_ui()
                     if on_success:
                         on_success(res)
@@ -1023,6 +1033,8 @@ class PythonScripterPanel(ttk.Frame):
                 err = str(e)
                 log.error(f"Device task '{label}' failed: {err}")
                 def fail():
+                    if cancelled[0]:
+                        return
                     finish_ui()
                     self.console.append(f"[{label}] {err}", "ERROR")
                     messagebox.showerror(label, err)
@@ -1668,6 +1680,13 @@ class PythonScripterPanel(ttk.Frame):
             if not n:
                 messagebox.showwarning("Save", "Please enter a file name.", parent=win)
                 return
+            if d and d.rsplit("/", 1)[-1].endswith((".py", ".txt", ".json", ".bmp", ".png", ".jpg")):
+                if not messagebox.askyesno(
+                    "Confirm Folder",
+                    f"The selected folder '{d}' ends with a file extension.\nSave '{n}' inside it anyway?",
+                    parent=win,
+                ):
+                    return
             result[0] = f"{d}/{n}" if d else f"/{n}"
             win.destroy()
 
@@ -1687,8 +1706,11 @@ class PythonScripterPanel(ttk.Frame):
         if existing_remote and not prompt_path:
             remote_path = existing_remote
         else:
+            ct = tab.custom_title or "main.py"
+            if ct.startswith("[dev] "):
+                ct = ct[6:]
             default_remote = existing_remote or (
-                f"/{Path(tab.file_path).name}" if tab.file_path else f"/{tab.custom_title or 'main.py'}"
+                f"/{Path(tab.file_path).name}" if tab.file_path else f"/{ct}"
             )
             remote_path = self._ask_device_save_path(default_remote)
             if not remote_path:

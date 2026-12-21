@@ -97,6 +97,13 @@ class PythonScripterPanel(ttk.Frame):
         self.connect_btn = ttk.Button(row1, text="Connect", style="Accent.TButton", command=self._toggle_connect)
         self.connect_btn.pack(side="left", padx=6)
 
+        self.interrupt_on_connect_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(
+            row1,
+            text="Ctrl+C on Connect",
+            variable=self.interrupt_on_connect_var,
+        ).pack(side="left", padx=(0, 4))
+
         ttk.Separator(row1, orient="vertical").pack(side="left", fill="y", padx=6)
 
         ttk.Button(row1, text="▶ Run on Device (F5)", command=self._run_active_on_device).pack(side="left", padx=2)
@@ -920,19 +927,24 @@ class PythonScripterPanel(ttk.Frame):
         if self.on_busy:
             self.on_busy(True, f"Connecting {port}...")
 
+        do_interrupt = bool(self.interrupt_on_connect_var.get())
+
         def worker():
             try:
-                self.device.connect(port, baud)
+                self.device.connect(port, baud, interrupt_on_connect=do_interrupt)
                 self.device.start_stream(self._rx_queue.put)
-                self.device.send_raw_bytes(b"\r\n")
+                if do_interrupt:
+                    self.device.send_raw_bytes(b"\r\n")
 
                 def on_ok():
                     if self.on_busy:
                         self.on_busy(False, "")
                     self.connect_btn.configure(state="normal", text="Disconnect")
                     self.status_lbl.configure(text=f"● Connected: {port}", foreground="#4ec9b0")
-                    self.console.append(f"[scripter] Connected to {port} @ {baud} (sent Ctrl+C)", "INFO")
-                    self.after(250, self.refresh_device_files)
+                    mode_msg = "(sent Ctrl+C)" if do_interrupt else "(listening only)"
+                    self.console.append(f"[scripter] Connected to {port} @ {baud} {mode_msg}", "INFO")
+                    if do_interrupt:
+                        self.after(250, self.refresh_device_files)
 
                 self._ui_queue.put(on_ok)
             except Exception as e:

@@ -119,7 +119,7 @@ class MicroPythonDevice:
             time.sleep(0.1)
             self._ser.write(b"\x03")
 
-    def connect(self, port: str, baud: int = 115200):
+    def connect(self, port: str, baud: int = 115200, interrupt_on_connect: bool = True):
         try:
             import serial
         except ImportError:
@@ -142,7 +142,8 @@ class MicroPythonDevice:
             self.port = port
             self.baud = baud
             time.sleep(0.15)
-            self.interrupt()
+            if interrupt_on_connect:
+                self.interrupt()
             log.info(f"Connected to MicroPython device on {port} @ {baud}")
         except Exception as e:
             self._ser = None

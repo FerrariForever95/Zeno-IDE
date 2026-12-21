@@ -73,22 +73,41 @@ def _register_zeno_blocks():
     sp.B("zeno_color565", "zeno_gfx", "reporter",
          "rgb(%n(r,255), %n(g,0), %n(b,0))",
          code="gfx.color565(int({r}), int({g}), int({b}))", imports=gfx_imp)
+    sp.B("zeno_get_touch", "zeno_gfx", "reporter",
+         "touch (x, y)",
+         code="gfx.get_touch()", imports=gfx_imp,
+         tip="Returns calibrated (x, y) touch tuple or None.")
 
     if "zeno_main_loop" not in sp.SPECS:
         sp.B("zeno_main_loop", "events", "c",
-             "main loop (with polling)",
+             "main loop (auto-poll widgets)",
              code="def zeno_main_tick():\n    {BODY0}",
-             tip="Runs every frame inside main() alongside active_screen.poll(). Call your functions here.")
+             tip="Runs every frame inside main() alongside automatic widget/touch polling.")
     if "zeno_def_fn" not in sp.SPECS:
         sp.B("zeno_def_fn", "functions", "c",
              "define %r(name,my_func) ()",
              code="def {name}():\n    {BODY0}",
              tip="Define a reusable Python function (snap blocks inside).")
+    if "zeno_def_fn_params" not in sp.SPECS:
+        sp.B("zeno_def_fn_params", "functions", "c",
+             "define %r(name,my_func) (%r(params,a, b))",
+             code="def {name}({params}):\n    {BODY0}",
+             tip="Define a Python function with parameters.")
     if "zeno_call_fn" not in sp.SPECS:
         sp.B("zeno_call_fn", "functions", "stack",
              "call %r(fn,my_func) ()",
              code="{fn}()",
-             tip="Call a function by name instead of main().")
+             tip="Call a function by name.")
+    if "zeno_call_fn_args" not in sp.SPECS:
+        sp.B("zeno_call_fn_args", "functions", "stack",
+             "call %r(fn,my_func) (%r(args,1, 2))",
+             code="{fn}({args})",
+             tip="Call a function with parameters/arguments.")
+    if "zeno_return" not in sp.SPECS:
+        sp.B("zeno_return", "functions", "stack",
+             "return %r(val,0)",
+             code="return {val}",
+             tip="Return a value from a function.")
 
 
 def _safe_ident(name: str, fallback: str = "widget") -> str:
@@ -464,7 +483,7 @@ class BlocksEditorPanel(ttk.Frame):
             if pyn and pyn not in names:
                 names.append(pyn)
         for script in f.scripts:
-            if script.spec.id == "zeno_def_fn":
+            if script.spec.id in ("zeno_def_fn", "zeno_def_fn_params"):
                 fn_name = str(script.values.get("name", "my_func")).strip() or "my_func"
                 if fn_name not in names:
                     names.append(fn_name)
@@ -497,7 +516,7 @@ class BlocksEditorPanel(ttk.Frame):
         extra_imports: list[str] = []
         for script in f.scripts:
             sid = script.spec.id
-            if sid in ("zeno_def_fn", "zeno_main_loop") or (sid.startswith("zeno_ui::") and sid.endswith("::on_event")):
+            if sid in ("zeno_def_fn", "zeno_def_fn_params", "zeno_main_loop") or (sid.startswith("zeno_ui::") and sid.endswith("::on_event")):
                 fn_cg = sp.CodeGen(self.project, f)
                 lines = fn_cg.stack(script)
                 for imp in fn_cg.imports:
